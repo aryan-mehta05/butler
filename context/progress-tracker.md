@@ -6,9 +6,9 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Status
 
-**Phase:**
-**Last completed:**
-**Next:**
+**Phase:** Phase 1 — Foundation
+**Last completed:** 01 Homepage (full UI, mock content, all sections)
+**Next:** 02 Auth
 
 ---
 
@@ -16,7 +16,7 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ### Phase 1 — Foundation
 
-- [ ] 01 Homepage
+- [x] 01 Homepage
 - [ ] 02 Auth
 - [ ] 03 PostHog Initialization
 - [ ] 04 Database Schema
@@ -50,7 +50,12 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Decisions Made During Build
 
-_Add decisions here as they are made during implementation._
+- **Homepage CTAs link to `/login`** — auth (feature 02) and the authenticated/unauthenticated redirect logic are not built yet. All "Get Started" / "Start for free" / "Find Your First Match" CTAs point to `/login` for now; revisit to add the "→ /dashboard if authenticated" branch once auth lands.
+- **Font switched Geist → Inter** in `app/layout.tsx` (ui-rules requires Inter via `next/font/google` bound to `--font-sans`). Removed Geist/Geist_Mono from the create-next-app default.
+- **Homepage component names** deviate slightly from `architecture.md`'s illustrative `Hero/HowItWorks/Features` list to match the delivered design's actual sections: `Hero`, `DashboardPreview`, `Features` (Manage Your Job Search), `Confidence` (Apply With More Confidence), `Testimonial`, `CtaSection`, plus shared `CtaButtons` and `FeatureList`.
+- **Dark CTA buttons** use `bg-overlay-dark` (#131316) per the design, not the purple `bg-accent` from the generic button spec — the landing page's primary CTAs are dark in the design (design is source of truth).
+- **Hero/CTA gradients** built with Tailwind arbitrary radial gradients referencing token CSS vars (`var(--color-accent-light)`, `var(--color-info-light)`) — no hardcoded hex, no card-background gradients (sections only).
+- The three preview screenshots (`dashboard-demo`, `jobs-lists`, `agnet-log`) already include their own browser/card/terminal chrome, so they're rendered directly with a shadow rather than re-framed.
 
 ---
 
