@@ -68,7 +68,7 @@
 │   ├── profile.ts                         → Profile save + update
 │   └── jobs.ts                            → Job status updates
 ├── components/
-│   ├── ui/                                → shadcn/ui components only
+│   ├── ui/                                → shared in-app UI primitives: Button.tsx, Card.tsx, styles.ts (NOT shadcn — project uses its own primitives)
 │   ├── auth/
 │   │   ├── AuthGuard.tsx                   → Client-side route protection
 │   │   └── AuthSpinner.tsx                 → Loading spinner for auth states
@@ -86,6 +86,7 @@
 │   │   └── AnalyticsCharts.tsx
 │   ├── profile/
 │   │   ├── ProfileForm.tsx
+│   │   ├── ConnectedAccounts.tsx          → LinkedIn connect card (UI; integration is Phase 6)
 │   │   ├── ResumeUpload.tsx
 │   │   ├── ResumePreview.tsx
 │   │   └── CompletionIndicator.tsx

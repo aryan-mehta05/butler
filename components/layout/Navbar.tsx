@@ -4,14 +4,16 @@ import { type JSX } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { LayoutGrid, Search, User } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { SignOutButton } from "@/components/auth/SignOutButton";
+import { Button } from "@/components/ui/Button";
 import { trackCtaClicked, trackNavClicked } from "@/lib/analytics";
 
 const navItems = [
-  { label: "Dashboard", href: "/dashboard" },
-  { label: "Find Jobs", href: "/find-jobs" },
-  { label: "Profile", href: "/profile" },
+  { label: "Dashboard", href: "/dashboard", Icon: LayoutGrid },
+  { label: "Find Jobs", href: "/find-jobs", Icon: Search },
+  { label: "Profile", href: "/profile", Icon: User },
 ];
 
 export function Navbar(): JSX.Element {
@@ -41,10 +43,11 @@ export function Navbar(): JSX.Element {
                 key={item.href}
                 href={item.href}
                 onClick={() => trackNavClicked(item.label, item.href)}
-                className={`text-sm font-medium transition-colors hover:text-accent ${
+                className={`inline-flex items-center gap-2 text-sm font-medium transition-colors hover:text-accent ${
                   isActive ? "text-accent" : "text-text-dark"
                 }`}
               >
+                <item.Icon className="h-4 w-4" aria-hidden="true" />
                 {item.label}
               </Link>
             );
@@ -54,13 +57,13 @@ export function Navbar(): JSX.Element {
         {status === "loading" ? null : status === "authed" ? (
           <SignOutButton />
         ) : (
-          <Link
+          <Button
+            variant="dark"
             href="/login"
             onClick={() => trackCtaClicked("Start for free", "navbar")}
-            className="inline-flex items-center justify-center rounded-md bg-overlay-dark px-4 py-2 text-sm font-medium text-accent-foreground transition-opacity hover:opacity-90"
           >
             Start for free
-          </Link>
+          </Button>
         )}
       </div>
     </header>

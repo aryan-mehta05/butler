@@ -64,6 +64,7 @@ Full width layout on all pages. No sidebar.
   - "Skip" → resume stored as-is, profile unchanged
 - User can manually edit any profile field at any time
 - User can generate a clean professional PDF resume from their current profile data using GPT-4o
+- User can connect a LinkedIn account from the "Connected Accounts" card (connection UI now; importing/applying via the connected account is a future capability)
 
 ### Finding Jobs — Adzuna Discovery
 
@@ -177,13 +178,14 @@ Full width layout on all pages. No sidebar.
 - PostHog analytics charts on dashboard
 - Incomplete profile banner on dashboard
 - "Jobs by Adzuna" credit on all job listings
+- LinkedIn account connection — "Connected Accounts" card on the profile page to connect a LinkedIn account. **Now:** connection UI. **Future:** with the account connected, import jobs from LinkedIn and let the agent assist apply/search across all job types (LinkedIn Easy Apply and external-link postings) via LinkedIn workflows.
 
 ---
 
 ## Features Out of Scope
 
-- Auto apply — agent does not fill or submit application forms
-- URL input for manual job import
+- Auto apply via generic form autofill — the agent does not blind-fill or submit arbitrary application forms (LinkedIn-account-driven assisted apply is a separate planned capability — see In Scope)
+- URL input for manual job import (importing the jobs list from a connected LinkedIn account is in scope — see In Scope)
 - Cover letter generation
 - Resume tailoring per job
 - Score recalculation after tailoring

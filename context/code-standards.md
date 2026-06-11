@@ -98,6 +98,23 @@ export function ComponentName({ jobId, matchScore }: Props) {
 
 ---
 
+## Shared UI Primitives & Icons
+
+To prevent drift, in-app UI is composed from a small set of shared primitives. **Reuse these — never re-implement a button, card, input, or icon inline.**
+
+- **`components/ui/`** holds the project's shared UI primitives. (Note: this project does **not** use shadcn/ui despite the architecture stub — these are our own primitives. shadcn primitives would also live here if ever added.)
+  - **`Button`** (`components/ui/Button.tsx`) — the single source for every button/CTA. Variants `primary | secondary | dark | ghost | link | linkedin` (`linkedin` = brand CTA using `--color-linkedin` tokens), sizes `sm | md | lg | block`, plus `fullWidth`, `icon`, `iconPosition`, and polymorphic rendering (pass `href` → renders a Next `Link`, otherwise a `<button>`). Also exports `buttonClasses(variant, size, opts)` for the rare case a non-button element needs the look (e.g. a `<label>` wrapping a file input).
+  - **`Card`** (`components/ui/Card.tsx`) — the canonical white content card (token border, 16px radius, standard shadow). Layout (`flex`/`grid`/`gap`) is passed via `className`.
+  - **`components/ui/styles.ts`** — shared class strings `inputClass` / `labelClass` for the form system. Every input/select/textarea/label uses these.
+- **Icons: always `lucide-react`.** Never hand-author inline `<svg>` icons. Size with Tailwind (`h-4 w-4` inline/nav, `h-5 w-5` emphasis, `h-7 w-7` feature glyphs), color with token text classes (`text-accent`, `text-error`, `text-text-muted`, …) — never brand/raw hex. Always `aria-hidden="true"` on decorative icons. Allowed bespoke `<svg>` exceptions: a non-icon graphic (e.g. the profile completion progress ring) and a **brand logo lucide doesn't ship** (it dropped brand icons — no `Github`/`Linkedin`; the `ConnectedAccounts` LinkedIn glyph is inline, still `currentColor`/token-colored, never raw brand hex).
+
+## Shared Types
+
+- Shared data/domain types live in **`types/index.ts`** and are imported via `@/types` (e.g. `ProfileFormState`, `WorkExperience`, `Education`, `SelectOption`, `FeatureItem`). Never redefine a shared type locally.
+- A component's `Props` type stays local (directly above the component) unless it is reused across files — only then does it move to `types/index.ts`.
+
+---
+
 ## API Route Handlers
 
 ```typescript

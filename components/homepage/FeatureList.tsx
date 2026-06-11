@@ -1,15 +1,12 @@
-type FeatureItem = {
-  title: string;
-  description: string;
-  highlight?: boolean;
-};
+import type { JSX } from "react";
+import type { FeatureItem } from "@/types";
 
 type Props = {
   items: FeatureItem[];
   accent: "accent" | "success";
 };
 
-export function FeatureList({ items, accent }: Props) {
+export function FeatureList({ items, accent }: Props): JSX.Element {
   const barColor = accent === "accent" ? "border-l-accent" : "border-l-success";
 
   return (

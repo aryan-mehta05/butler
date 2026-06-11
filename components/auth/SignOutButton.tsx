@@ -3,6 +3,7 @@
 import { useState, type JSX } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { Button } from "@/components/ui/Button";
 import { trackSignOutClicked } from "@/lib/analytics";
 import posthog from "posthog-js";
 
@@ -20,13 +21,14 @@ export function SignOutButton(): JSX.Element {
   };
 
   return (
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       type="button"
       onClick={handleSignOut}
       disabled={pending}
-      className="rounded-md px-3 py-1.5 text-sm font-medium text-text-secondary transition-colors hover:bg-surface-secondary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
     >
       {pending ? "Signing out…" : "Sign out"}
-    </button>
+    </Button>
   );
 }

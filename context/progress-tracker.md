@@ -6,9 +6,9 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Status
 
-**Phase:** Phase 1 — Foundation
-**Last completed:** 04 Database Schema (all four tables + private `resumes` bucket created in InsForge, RLS enabled with per-operation policies, CHECK constraints + indexes + `updated_at` trigger live and verified)
-**Next:** 05 Profile Page — Full UI (Phase 2)
+**Phase:** Phase 2 — Profile Page
+**Last completed:** 05 Profile Page — Full UI (complete profile page built with mock data, no save logic; `/profile` builds + prerenders, tsc + eslint clean)
+**Next:** 06 Profile Save Logic (Phase 2) — wire `ProfileForm` to a `saveProfile` Server Action, create `lib/insforge-server.ts`, upload resume to the private `resumes` bucket, compute/persist `is_complete` + completion, pre-fill on return visits
 
 > ✅ **OAuth unblocked (2026-06-10):** `http://localhost:3000/auth/callback` is now in **InsForge dashboard → Auth → allowed redirect URLs**, and the admin `NEXT_PUBLIC_INSFORGE_API_KEY` was removed from `.env.local` (only the URL + anon key remain). The OAuth round-trip can now be tested locally. (Add the production callback URL when deploying.)
 
@@ -25,7 +25,7 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ### Phase 2 — Profile Page
 
-- [ ] 05 Profile Page — Full UI
+- [x] 05 Profile Page — Full UI
 - [ ] 06 Profile Save Logic
 - [ ] 07 AI Profile Extraction from Resume
 - [ ] 08 Resume PDF Generation from Profile
@@ -83,9 +83,34 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ---
 
+- **Profile page (feature 05) — full UI with mock data, no save logic.** `/profile` (`app/(protected)/profile/page.tsx`, server) renders a single stateful client orchestrator `ProfileForm` inside a centered `max-w-3xl` column on `bg-background`. Three cards stack at `gap-6`: `CompletionIndicator` → `ResumeUpload` → Profile Information form, then a full-width **Save Profile** button. Build key decisions:
+  - **Established the in-app form system + content-card shell** (all imprinted in `ui-registry.md`): reusable `Field`, `SelectField`, `TagInput`, `WorkExperienceItem` primitives in `components/profile/`, and the canonical white content card (`rounded-2xl border border-border bg-surface p-6` + the standard card shadow). These are the patterns future forms (Find Jobs controls, job details) must match.
+  - **Completion banner is driven live from form state**, not a static mock. A 10-field checklist computes `percent` + `missing`, so editing the form updates the ring and missing-field pills in real time. Mock initial state matches the design exactly (70%, missing **Phone/Location/Education**). The banner self-hides at 100%. The ring is always error-toned (it's an attention state), matching the design's red ring.
+  - **Cover Letter Tone dropdown omitted** — the build-plan (feature 05) lists it under Job Preferences, but the delivered design does not show it and cover-letter generation is explicitly **out of scope** (`project-overview.md`). Design is source of truth + the user asked for the page "exactly as shown", so it's omitted. `profiles.cover_letter_tone` stays in the schema unused (non-breaking). Revisit only if cover letters ever come into scope.
+  - **No new dependencies.** Icons are inline SVGs (project convention — no lucide/shadcn installed). Native `<select>` + native checkbox (`accent-accent`) rather than pulling in a UI library. The architecture's listed `ResumePreview.tsx` was **not** built — there's no resume preview in the design and nothing to preview until resume generation (feature 08).
+  - **Mock prefill, no persistence.** Form state is local `useState` seeded from a `INITIAL_STATE` constant; Save Profile, resume upload, and Generate Resume are inert (wired in features 06/08). `lib/insforge-server.ts` still not created — first needed in feature 06.
+  - **Tailwind v4 reality reaffirmed.** AGENTS.md says "use Tailwind 3.4" but the live codebase (globals.css `@theme`, `tailwindcss@^4`, all UI docs) is v4 — followed the codebase. Used `bg-error/10` (token + opacity modifier) and `accent-accent` (v4 accent-color utility); both are token-based, not raw hex/colors.
+
+---
+
 ## Notes
 
 _Add notes here as the build progresses — workarounds, patterns, anything that differs from the context files._
+
+### Icon + shared-primitive + types pass (2026-06-11, cross-cutting)
+
+A homogeneity refactor across all built UI (homepage, login, navbar, profile), driven by the mockups:
+
+- **Icons → `lucide-react`.** Installed and adopted as the project icon standard; **every** hand-authored inline `<svg>` icon was replaced (the lone exception is CompletionIndicator's progress ring, a graphic not an icon). Mockup-driven additions: navbar nav items now have leading icons (Dashboard `LayoutGrid`, Find Jobs `Search`, Profile `User`), the resume dropzone uses `CloudUpload`, and **Generate Resume from Profile** got its `FileText` icon. Full icon→usage map in `ui-rules.md` → Icons. Icons size via Tailwind and color via token text classes (`currentColor`), never brand/raw hex. **Decision:** the shared Navbar shows nav icons in *all* contexts (marketing + app) for homogeneity, even though the landing-page mockup omits them — one shared component, and the app mockups (profile/dashboard) show icons.
+- **Shared UI primitives in `components/ui/`** (project does **not** use shadcn — these are ours): `Button.tsx` (variants primary/secondary/dark/ghost/link, sizes sm/md/lg/block, `fullWidth`/`icon`/polymorphic `href`→Link, + `buttonClasses` helper), `Card.tsx` (canonical content card), `styles.ts` (`inputClass`/`labelClass`). **Every** button/card/input across the app was refactored onto these — removed the duplicated button-class strings (CtaButtons, Navbar CTA, SignOutButton, login OAuth, TagInput Add, ResumeUpload, ProfileForm Save/Add-role), the repeated card shell (3 profile cards), and the repeated input/label strings. `code-standards.md` + `architecture.md` updated to redefine `components/ui/` as our shared primitives.
+- **Types consolidation:** shared/domain types live in `types/index.ts` (`@/types`) — moved `FeatureItem` there (was local to FeatureList). Convention documented in `code-standards.md`: shared types → `types/index.ts`; component `Props` stay local unless reused across files. Profile data types (`ProfileFormState`, `WorkExperience`, `Education`, `SelectOption`) were already centralized.
+- Verified: `tsc --noEmit`, `eslint`, and `next build` all clean; homepage SSR HTML confirmed rendering `lucide-layout-grid/search/user` (nav) + `lucide-play` (CTA).
+
+### Connected Accounts / LinkedIn (2026-06-11)
+
+- Added the **Connected Accounts** card to the profile page (`components/profile/ConnectedAccounts.tsx`, rendered between the needs-attention banner and the Resume card) — LinkedIn brand tile + "Not connected" + a `Connect LinkedIn` button. **UI only**; no real OAuth yet (button is an inert placeholder like Save/Generate). Added a `linkedin` `Button` variant (`bg-linkedin text-linkedin-foreground`) using the existing `--color-linkedin` tokens. LinkedIn glyph is an inline-SVG brand exception (lucide has no `Linkedin`), token-colored. Nothing else on the profile page was changed.
+- **Scope:** LinkedIn integration added to `project-overview.md` In Scope (connection UI now; future import-jobs + assisted apply across Easy Apply + external links). Reconciled the two Out-of-Scope lines it brushed against (generic-form auto-apply, URL import) to carve out the LinkedIn capability.
+- **Build plan:** Connected Accounts UI folded into feature 05; new **Phase 6 — LinkedIn Integration (Future)** added with features 18 (account connection/OAuth), 19 (job import, `source:'linkedin'`), 20 (assisted apply). Feature count 17 → 20. Feature 18 will likely force the server-owned-cookie auth migration (token storage) — flagged against `architecture.md`'s Decision checkpoint.
 
 ### Deferred — revisit in later phases (from feature 02 review)
 
@@ -97,3 +122,20 @@ These were accepted as fine for feature 02's scope but should be revisited when 
 - **Minor convention:** `AuthProvider` props are typed inline rather than via the project's `type Props = { … }` pattern — tidy up when convenient.
 
 _When `/remember save` is next run, fold these into `memory.md` so they survive across sessions._
+
+### Deferred — revisit in later phases (from feature 05 review)
+
+Accepted as fine for the mock-UI scope of feature 05; each has a clear home in a later feature unless noted:
+
+- **Resume upload keyboard a11y → feature 06.** "Select Resume" is a `<label>` over a `display:none` file input and the dropzone has no click/keyboard handler, so keyboard-only users can't trigger upload. Fix when upload goes live (focusable trigger / make the dropzone a button).
+- **Resume file validation + user feedback → feature 06.** The "PDF only, max 5MB" copy isn't enforced; non-PDF/oversize files are silently ignored with no message. Add real validation + a human-readable error on save/upload.
+- **Form-state → schema type coercion → feature 06 (correctness, easy to miss).** All `ProfileFormState` fields are **strings/string-arrays** for the UI. On save they must be coerced to the DB types: `years_experience` → integer, `skills`/`industries`/`job_titles_seeking`/`preferred_locations` → `text[]`, `work_experience`/`education` → jsonb. Don't write strings into the integer column.
+- **Mock identity prefill → feature 06.** `INITIAL_STATE` in `ProfileForm` hardcodes "Faizan Ali" etc. Replace with real profile data on load; pre-fill the non-editable Email from `user.email` (ties into the feature-02 deferred item above).
+- **Inert buttons get wired later** — Save Profile + Generate Resume → features 06/08; Connect LinkedIn → Phase 6. Intentional placeholders for now.
+- **No natural home — UI polish backlog (NOT tied to any feature):**
+  - **Save Profile placement** — mockup shows it inside the Profile Information card; impl has it as a full-width button below. Cosmetic.
+  - **No page-level `<h1>`** on `/profile` (four `<h2>`s, no h1). Heading-hierarchy a11y polish.
+
+### Design source-of-truth rule (confirmed 2026-06-11)
+
+The **mockups in `context/designs/` are the canonical source of truth for visuals**. Colors/shades shown in ad-hoc screenshots pasted into a prompt are **not** authoritative — ignore them and keep the mockup/token colors **unless the user explicitly says to use a screenshot's colors**. (Origin: the needs-attention banner is intentionally error-red per the mockups; a later screenshot showed orange/purple, which we deliberately did not adopt.)

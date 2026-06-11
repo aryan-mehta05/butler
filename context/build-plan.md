@@ -90,6 +90,7 @@ Build the complete profile page UI with mock data. No save logic yet.
 **UI:**
 
 - Profile needs attention banner at top — completion percentage ring, missing field tags highlighted (e.g. PHONE, LOCATION, EDUCATION)
+- Connected Accounts card — LinkedIn row with brand glyph, "Not connected" status, and a "Connect LinkedIn" button (UI only; the OAuth connect + import/apply flows are the LinkedIn Integration feature in Phase 6)
 - Resume section — drag and drop upload area, "Click to upload or drag and drop" text, PDF only note, Select Resume button, Generate Resume from Profile button below
 - Profile Information form with clearly labeled sections:
   - Personal Info — Full Name, Email (pre-filled, not editable), Phone Number, Location, LinkedIn URL, Portfolio/GitHub, Work Authorization dropdown
@@ -446,13 +447,53 @@ Wire three dashboard charts to real PostHog event data for current user.
 
 ---
 
+## Phase 6 — LinkedIn Integration (Future)
+
+The "Connected Accounts" card UI ships with feature 05. This phase wires it to a real account and builds the workflows on top. Sequenced after the core product (Phases 1–5) is working end to end.
+
+### 18 LinkedIn Account Connection
+
+Connect a real LinkedIn account from the Connected Accounts card.
+
+**Logic:**
+
+- "Connect LinkedIn" → LinkedIn OAuth (provider configured on the InsForge backend; decide the auth-cookie model per `architecture.md` → Decision checkpoint, since storing LinkedIn tokens for server-side use likely needs the server-owned-cookie migration)
+- Persist connection state + tokens for the current user (scoped to `user_id`)
+- Connected Accounts card reflects live state: Not connected → Connected (account name) with a Disconnect action
+- Never expose tokens to the client
+
+### 19 LinkedIn Job Import
+
+Import the user's LinkedIn jobs list into the jobs table.
+
+**Logic:**
+
+- Pull saved/recommended jobs from the connected LinkedIn account
+- Map into the `jobs` table — `source: 'linkedin'` (extends the existing `search`/`url` CHECK — add the value via migration when built); GPT-4o scores each against the profile like Adzuna jobs
+- Surfaces in the Find Jobs list alongside Adzuna results
+
+### 20 LinkedIn Assisted Apply
+
+Use the connected account to help apply across job types.
+
+**Logic:**
+
+- Support both LinkedIn Easy Apply and external-link postings
+- Agent prepares/streamlines the application using the connected account and the user's profile/resume — user stays in control (manual-assisted, not blind auto-submit)
+- Track apply activity for the dashboard/activity feed
+
+**Note:** This supersedes the generic-form "auto apply" that remains out of scope — assisted apply here is account-driven and user-confirmed.
+
+---
+
 ## Feature Count
 
-| Phase                 | Features |
-| --------------------- | -------- |
-| Phase 1 — Foundation  | 4        |
-| Phase 2 — Profile     | 4        |
-| Phase 3 — Find Jobs   | 3        |
-| Phase 4 — Job Details | 2        |
-| Phase 5 — Dashboard   | 4        |
-| **Total**             | **17**   |
+| Phase                        | Features |
+| ---------------------------- | -------- |
+| Phase 1 — Foundation         | 4        |
+| Phase 2 — Profile            | 4        |
+| Phase 3 — Find Jobs          | 3        |
+| Phase 4 — Job Details        | 2        |
+| Phase 5 — Dashboard          | 4        |
+| Phase 6 — LinkedIn (future)  | 3        |
+| **Total**                    | **20**   |

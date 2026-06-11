@@ -2,6 +2,8 @@
 
 Concise rules for building JobPilot UI. Design assets are available — use them as the source of truth for visual decisions. These rules cover the most important patterns and constraints to keep the UI consistent without over-specifying every detail.
 
+> **Source of truth = the mockups in `context/designs/` (+ the tokens in `ui-tokens.md`).** Colors/shades in ad-hoc screenshots pasted into a prompt are NOT authoritative — ignore them and keep the mockup/token colors **unless the user explicitly asks to use a screenshot's colors**. (e.g. the profile "needs attention" banner stays error-red per the mockup even though a later screenshot showed orange/purple.)
+
 ---
 
 ## Font
@@ -44,7 +46,8 @@ All auth pages (login, and any future sign-in / verification / reset pages) use 
 
 Three nav items: Dashboard, Find Jobs, Profile.
 
-- Active item: `text-accent` (#7C5CFC), font-weight 500, 14px — resolved from the current route via `usePathname`
+- Each nav item has a **leading lucide icon** (`h-4 w-4`, inherits the link color): Dashboard → `LayoutGrid`, Find Jobs → `Search`, Profile → `User`. Item is `inline-flex items-center gap-2`.
+- Active item: `text-accent` (#7C5CFC), font-weight 500, 14px — resolved from the current route via `usePathname` (icon turns accent too, via `currentColor`)
 - Inactive item: `text-text-dark` (#364153), font-weight 500, 14px
 - No underline — active state is color change only
 - Navbar always white background, full viewport width
@@ -139,6 +142,17 @@ color: #101828
 border-radius: 8px
 padding: 8px 16px
 ```
+
+---
+
+## Icons
+
+- **Library: `lucide-react` only.** Never hand-author inline `<svg>` icons (the one exception is a non-icon graphic like the profile completion ring).
+- Render icons via shared components/buttons where possible; standalone icons get a Tailwind size + token color: `h-4 w-4` (inline/nav/buttons), `h-5 w-5` (emphasis, e.g. alert / OAuth), `h-7 w-7` (feature glyph like the resume upload cloud).
+- Color always via token text classes (`text-accent`, `text-error`, `text-text-muted`, `text-text-primary`) — icons inherit `currentColor`, so a colored link/button colors its icon automatically. Never brand or raw hex.
+- Decorative icons always carry `aria-hidden="true"`.
+- **Brand-logo exception:** lucide dropped brand icons (no `Github`, no `Linkedin`). When a real brand mark is required, an inline `<svg>` is allowed — but still token-colored via `currentColor` (e.g. `text-linkedin`), never raw brand hex. The LinkedIn glyph in `ConnectedAccounts` is the one such case so far. Brand CTAs use the matching `Button` variant (`linkedin` → `--color-linkedin` tokens).
+- Icon ↔ usage map (built so far): nav Dashboard `LayoutGrid` · Find Jobs `Search` · Profile `User`; login pill `ShieldCheck`, Google `Globe`, GitHub `GitBranch`; CTA `Play` (filled); resume dropzone `CloudUpload`, Generate Resume `FileText`; select chevron `ChevronDown`; tag/role remove `X`; date `Calendar`; add role `Plus`; needs-attention `CircleAlert`; Connected Accounts → inline LinkedIn brand glyph.
 
 ---
 

@@ -2,9 +2,11 @@
 
 import { Suspense, useEffect, useState, type JSX } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { GitBranch, Globe, ShieldCheck } from "lucide-react";
 import { insforge } from "@/lib/insforge-client";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AuthSpinner } from "@/components/auth/AuthSpinner";
+import { Button } from "@/components/ui/Button";
 import { trackSignInError, trackSignInStarted } from "@/lib/analytics";
 import posthog from "posthog-js";
 
@@ -65,7 +67,7 @@ function LoginCard(): JSX.Element {
     <div className="grid w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface shadow-[0px_1px_3px_rgba(0,0,0,0.1),0px_1px_2px_-1px_rgba(0,0,0,0.1)] md:grid-cols-2">
       <section className="relative flex flex-col justify-between gap-12 bg-[radial-gradient(60%_55%_at_15%_15%,var(--color-accent-light),transparent),radial-gradient(55%_50%_at_85%_70%,var(--color-info-light),transparent)] p-10 md:border-r md:border-border md:p-12">
         <span className="inline-flex w-fit items-center gap-2 rounded-full border border-border bg-surface px-3 py-1.5 text-sm font-medium text-text-dark">
-          <ShieldCheckIcon />
+          <ShieldCheck className="h-4 w-4 text-accent" aria-hidden="true" />
           OAuth secured by InsForge
         </span>
 
@@ -94,25 +96,34 @@ function LoginCard(): JSX.Element {
         </p>
 
         <div className="mt-8 flex flex-col gap-3">
-          <button
+          <Button
+            variant="secondary"
+            size="block"
+            fullWidth
             type="button"
             onClick={() => handleOAuth("google")}
             disabled={pending !== null}
-            className="inline-flex w-full items-center justify-center gap-3 rounded-md border border-border bg-surface px-4 py-3 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-60"
+            icon={<Globe className="h-5 w-5 text-accent" aria-hidden="true" />}
           >
-            <GlobeIcon />
             {pending === "google" ? "Redirecting…" : "Continue with Google"}
-          </button>
+          </Button>
 
-          <button
+          <Button
+            variant="secondary"
+            size="block"
+            fullWidth
             type="button"
             onClick={() => handleOAuth("github")}
             disabled={pending !== null}
-            className="inline-flex w-full items-center justify-center gap-3 rounded-md border border-border bg-surface px-4 py-3 text-sm font-medium text-text-primary transition-colors hover:bg-surface-secondary disabled:cursor-not-allowed disabled:opacity-60"
+            icon={
+              <GitBranch
+                className="h-5 w-5 text-text-primary"
+                aria-hidden="true"
+              />
+            }
           >
-            <GitBranchIcon />
             {pending === "github" ? "Redirecting…" : "Continue with GitHub"}
-          </button>
+          </Button>
         </div>
 
         {error ? (
@@ -122,68 +133,5 @@ function LoginCard(): JSX.Element {
         ) : null}
       </section>
     </div>
-  );
-}
-
-function ShieldCheckIcon(): JSX.Element {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="h-4 w-4 text-accent"
-    >
-      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
-function GlobeIcon(): JSX.Element {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="h-5 w-5 text-accent"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M2 12h20" />
-      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-    </svg>
-  );
-}
-
-function GitBranchIcon(): JSX.Element {
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className="h-5 w-5 text-text-primary"
-    >
-      <line x1="6" x2="6" y1="3" y2="15" />
-      <circle cx="18" cy="6" r="3" />
-      <circle cx="6" cy="18" r="3" />
-      <path d="M18 9a9 9 0 0 1-9 9" />
-    </svg>
   );
 }
