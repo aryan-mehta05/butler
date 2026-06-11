@@ -35,19 +35,22 @@
 ├── app/
 │   ├── layout.tsx                          → Root layout, PostHog provider
 │   ├── page.tsx                            → Homepage
-│   ├── (auth)/
+│   ├── (auth)/                            → Public auth routes (no guard)
 │   │   ├── login/
-│   │   │   └── page.tsx                   → Login page
-│   │   └── callback/
-│   │       └── page.tsx                   → OAuth callback handler
-│   ├── dashboard/
-│   │   └── page.tsx                       → Main dashboard
-│   ├── profile/
-│   │   └── page.tsx                       → Profile form + resume management
-│   ├── find-jobs/
-│   │   ├── page.tsx                       → Find Jobs page — search controls + jobs list
-│   │   └── [id]/
-│   │       └── page.tsx                   → Individual job details page
+│   │   │   └── page.tsx                   → Login page (Google + GitHub OAuth)
+│   │   └── auth/
+│   │       └── callback/
+│   │           └── page.tsx               → OAuth callback handler (/auth/callback)
+│   ├── (protected)/                       → Auth-gated routes
+│   │   ├── layout.tsx                      → Wraps all children in <AuthGuard>
+│   │   ├── dashboard/
+│   │   │   └── page.tsx                   → Main dashboard
+│   │   ├── profile/
+│   │   │   └── page.tsx                   → Profile form + resume management
+│   │   └── find-jobs/
+│   │       ├── page.tsx                   → Find Jobs page — search controls + jobs list
+│   │       └── [id]/
+│   │           └── page.tsx               → Individual job details page
 │   └── api/
 │       ├── agent/
 │       │   ├── find/route.ts              → Trigger Adzuna job discovery
@@ -66,9 +69,13 @@
 │   └── jobs.ts                            → Job status updates
 ├── components/
 │   ├── ui/                                → shadcn/ui components only
+│   ├── auth/
+│   │   ├── AuthGuard.tsx                   → Client-side route protection
+│   │   └── AuthSpinner.tsx                 → Loading spinner for auth states
 │   ├── layout/
 │   │   ├── Navbar.tsx
-│   │   └── Footer.tsx
+│   │   ├── Footer.tsx
+│   │   └── ComingSoon.tsx                  → Minimal placeholder for not-yet-built pages
 │   ├── homepage/
 │   │   ├── Hero.tsx
 │   │   ├── HowItWorks.tsx
@@ -289,50 +296,68 @@ Access: authenticated users only, own files only.
 
 ## Authentication
 
-- Provider: InsForge Auth
-- Methods: Google OAuth, GitHub OAuth
+- Provider: InsForge Auth via the **`@insforge/sdk`** package (NOT `@insforge/ssr` — that package does not exist)
+- Methods: Google OAuth, GitHub OAuth (both configured on the backend)
+- Model: **client-session**. OAuth uses PKCE with the code verifier stored in browser `sessionStorage`, so the `insforge_code` → token exchange must run in the browser. The SDK auto-detects `insforge_code` on browser client init and exchanges it. InsForge holds the httpOnly refresh cookie on its own domain and refreshes automatically.
 - Protected routes: /dashboard, /profile, /find-jobs, /find-jobs/[id]
-- Public routes: /, /login
-- Middleware in middleware.ts checks session on every protected route
+- Public routes: /, /login, /auth/callback
+- Route protection: **client-side `AuthGuard`** (`components/auth/AuthGuard.tsx`), applied to each protected page as it is built. No `middleware.ts`/`proxy.ts` session gating — the full SSR server-owned-cookie model has an undocumented gap for OAuth (the refresh token is never exposed to our server).
+- Login page → `signInWithOAuth(provider, { redirectTo: <origin>/auth/callback })`
+- Callback page (`/auth/callback`) → SDK completes the exchange, then `getCurrentUser()` → redirect to /dashboard
 - On login → redirect to /dashboard
+- Session reads use `insforge.auth.getCurrentUser()` (NOT `getUser()`); logout uses `insforge.auth.signOut()`
+- **Server-side auth (later phases):** Server Actions / API routes that write scoped to `user_id` receive the access token from the client and use `createServerClient({ accessToken })` from `@insforge/sdk/ssr`. There is no shared server session cookie.
+
+### Decision checkpoint — client-session vs server-owned cookies
+
+Before building auth, or any feature that gates routes / reads the session on the server, decide first:
+
+> **Does this need a server-readable session cookie?**
+
+- **No** → keep the current **client-session** model: `createClient` browser client, OAuth via `signInWithOAuth`, route protection via the client-side `AuthGuard`. No `proxy.ts`.
+- **Yes** (e.g. true SSR-gated routes, server data fetching without threading the access token, or adding email/password sign-in) → migrate to **server-owned cookies** using the steps below.
+
+### Migrating to server-owned cookies (future, only if the checkpoint says yes)
+
+Uses `@insforge/sdk/ssr`:
+
+1. `lib/insforge-client.ts` → `createBrowserClient()` (reads `insforge_access_token`, refreshes via `/api/auth/refresh`).
+2. `lib/insforge-server.ts` → `createServerClient({ cookies: await cookies() })`.
+3. `app/api/auth/refresh/route.ts` → `export const { POST } = createRefreshAuthRouter()`.
+4. `proxy.ts` at the repo root (Next 16 renamed `middleware.ts` → `proxy.ts`) → export `proxy(request)` calling `updateSession({ requestCookies, responseCookies })`, then redirect unauthenticated users away from protected paths. Add `config.matcher` excluding `api|_next/static|_next/image` and static files.
+5. Cookie-setting sign-in: a Route Handler / Server Action that calls `setAuthCookies(response.cookies, { accessToken, refreshToken })`.
+6. Drop the client `AuthGuard` (or keep as defense-in-depth) once `proxy.ts` gates routes.
+
+**OAuth caveat to re-solve at that point:** the OAuth PKCE verifier lives in browser `sessionStorage` and the browser exchange does not hand the refresh token to our server, so landing the httpOnly refresh cookie on our domain needs a deliberate solution — re-investigate the SDK then. After migrating, finish the feature and update all docs (this file, `library-docs.md`, `progress-tracker.md`, `ui-registry.md`) per the build-plan workflow.
 
 ---
 
 ## InsForge Client Pattern
 
-Two separate InsForge instances — never mix them:
+> **Correction (feature 02):** the SDK is `@insforge/sdk`, not `@insforge/ssr`. The browser client is created with `createClient` and reads `NEXT_PUBLIC_INSFORGE_URL` / `NEXT_PUBLIC_INSFORGE_ANON_KEY`. Auth is client-session (see Authentication above), so there is no Supabase-style `getAll`/`setAll` cookie server client.
 
 ```typescript
 // lib/insforge-client.ts
-// Browser-side — used in client components for auth state
-import { createBrowserClient } from "@insforge/ssr";
-export const insforge = createBrowserClient(
-  process.env.NEXT_PUBLIC_INSFORGE_URL!,
-  process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!,
-);
+// Browser-side — used in client components for auth + data
+import { createClient } from "@insforge/sdk";
 
-// lib/insforge-server.ts
-// Server-side — used in API routes, Server Actions, agent code
-import { createServerClient } from "@insforge/ssr";
-import { cookies } from "next/headers";
+const baseUrl = process.env.NEXT_PUBLIC_INSFORGE_URL;
+const anonKey = process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY;
+if (!baseUrl || !anonKey) {
+  throw new Error("Missing NEXT_PUBLIC_INSFORGE_URL or NEXT_PUBLIC_INSFORGE_ANON_KEY");
+}
+export const insforge = createClient({ baseUrl, anonKey });
+```
 
-export const createInsforgeServer = async () => {
-  const cookieStore = await cookies();
-  return createServerClient(
-    process.env.NEXT_PUBLIC_INSFORGE_URL!,
-    process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => cookieStore.getAll(),
-        setAll: (cookiesToSet) => {
-          cookiesToSet.forEach(({ name, value, options }) =>
-            cookieStore.set(name, value, options),
-          );
-        },
-      },
-    },
-  );
-};
+```typescript
+// lib/insforge-server.ts  (added when the first server-side feature needs it — Phase 2)
+// Server-side — API routes, Server Actions, agent code.
+// The user's access token is passed in from the client (Authorization header / action arg).
+import { createServerClient } from "@insforge/sdk/ssr";
+
+export function createInsforgeServer(accessToken?: string) {
+  return createServerClient({ accessToken });
+}
 ```
 
 ---

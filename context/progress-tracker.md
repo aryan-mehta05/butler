@@ -7,8 +7,10 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 1 — Foundation
-**Last completed:** 01 Homepage (full UI, mock content, all sections)
-**Next:** 02 Auth
+**Last completed:** 02 Auth (login + OAuth callback + client AuthGuard — code complete, builds clean)
+**Next:** 03 PostHog Initialization
+
+> ✅ **OAuth unblocked (2026-06-10):** `http://localhost:3000/auth/callback` is now in **InsForge dashboard → Auth → allowed redirect URLs**, and the admin `NEXT_PUBLIC_INSFORGE_API_KEY` was removed from `.env.local` (only the URL + anon key remain). The OAuth round-trip can now be tested locally. (Add the production callback URL when deploying.)
 
 ---
 
@@ -17,7 +19,7 @@ Update this file after every completed feature. Any AI agent reading this should
 ### Phase 1 — Foundation
 
 - [x] 01 Homepage
-- [ ] 02 Auth
+- [x] 02 Auth
 - [ ] 03 PostHog Initialization
 - [ ] 04 Database Schema
 
@@ -50,6 +52,18 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Decisions Made During Build
 
+- **Auth is client-session, not SSR/middleware** (feature 02). The installed SDK is `@insforge/sdk` (the context files' `@insforge/ssr` package does not exist). OAuth uses a PKCE verifier stored in browser `sessionStorage`, so the code exchange must run in the browser; the SSR server-owned-cookie model has an undocumented gap for OAuth (refresh token never reaches our server). Route protection is a client-side `AuthGuard`, not `middleware.ts`/`proxy.ts`. `architecture.md` and `library-docs.md` were corrected to match. See memory: `insforge-sdk-auth-reality`.
+- **Single `AuthProvider` for all auth state** — wraps the app in `app/layout.tsx`, calls `getCurrentUser()` once, exposes `{ status, user, signOut }` via `useAuth()`. `AuthGuard`, `Navbar`, `SignOutButton`, and the login/callback pages all consume it — removed the four redundant per-component `getCurrentUser` fetches found in review. `signOut()` lives in the provider and resets state so logout takes effect without a hard reload. (Mobile nav non-issue: responsive/mobile is out of scope per project-overview.md.)
+- **Shared Navbar across home + all protected pages** — the single `components/layout/Navbar.tsx` is now an auth-aware client component (active-link highlighting via `usePathname`; right control swaps "Start for free" ↔ `SignOutButton` based on `getCurrentUser`). The `(protected)` layout renders this Navbar instead of a bespoke header, so logged-in users get consistent navigation with no duplicate nav code. Auth screens (`/login`, `/auth/callback`) stay intentionally Navbar-free (focused).
+- **Post-review fixes (feature 02):** added a sign-out path (`SignOutButton` in a minimal protected-layout header) closing the session-management loop; reconciled the login card to design tokens (`rounded-2xl` card / `rounded-md` buttons) and scoped the "no gradients on cards" rule to *content* cards so the auth brand panel's gradient is compliant; added explicit return types to all feature-02 components; added `role="status"`/`role="alert"` a11y. `/find-jobs/[id]` intentionally left for feature 12.
+- **Protected routes live in an `app/(protected)/` route group** with a `layout.tsx` that wraps all children in `<AuthGuard>` once (URLs unchanged: `/dashboard`, `/profile`, `/find-jobs`). Chosen over wrapping each page individually — one guard, no repetition. `architecture.md` folder structure updated to match.
+- **Minimal placeholder pages** for `/dashboard`, `/profile`, `/find-jobs` use a shared `ComingSoon` component (title + "Coming in Phase X"). They exist so the post-login redirect lands somewhere real and so `AuthGuard` is demonstrable now; full UIs come in their phases. (`/find-jobs/[id]` not stubbed — created with feature 12.)
+- **Login page redesigned to a two-column split card** matching the provided design (left: gradient brand panel with pill badge + headline; right: provider buttons). Established the reusable **Auth Pages** layout in `ui-rules.md` for any future auth pages. Provider icons are token-colored inline SVGs (Google → accent globe, GitHub → dark git-branch) per the design.
+- **OAuth callback lives at `/auth/callback`** (architecture.md originally said `/callback`). The SDK auto-detects `insforge_code` and exchanges on init; the callback page then `getCurrentUser()` → `/dashboard`.
+- **Server-side InsForge access is deferred to Phase 2** (`lib/insforge-server.ts` not created yet — scope). When built, it will use `createServerClient({ accessToken })` with the access token passed from the client.
+- **After-login redirect targets `/dashboard`** per build-plan, which 404s until feature 14 — expected; auth itself is verifiable via the redirect-if-authenticated logic on `/login`.
+- **Brand icons (Google/GitHub) are inline monochrome SVGs using `currentColor`** — no hardcoded hex, no new icon dependency.
+- **Next.js page files use default exports** (framework requirement) — the "named exports only" rule in code-standards applies to `components/`, not `app/**/page.tsx`.
 - **Homepage CTAs link to `/login`** — auth (feature 02) and the authenticated/unauthenticated redirect logic are not built yet. All "Get Started" / "Start for free" / "Find Your First Match" CTAs point to `/login` for now; revisit to add the "→ /dashboard if authenticated" branch once auth lands.
 - **Font switched Geist → Inter** in `app/layout.tsx` (ui-rules requires Inter via `next/font/google` bound to `--font-sans`). Removed Geist/Geist_Mono from the create-next-app default.
 - **Homepage component names** deviate slightly from `architecture.md`'s illustrative `Hero/HowItWorks/Features` list to match the delivered design's actual sections: `Hero`, `DashboardPreview`, `Features` (Manage Your Job Search), `Confidence` (Apply With More Confidence), `Testimonial`, `CtaSection`, plus shared `CtaButtons` and `FeatureList`.
@@ -62,3 +76,14 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Notes
 
 _Add notes here as the build progresses — workarounds, patterns, anything that differs from the context files._
+
+### Deferred — revisit in later phases (from feature 02 review)
+
+These were accepted as fine for feature 02's scope but should be revisited when their phase arrives:
+
+- **`AuthProvider` re-validates auth state only once on mount** (and on `signOut`). It does not refresh on tab focus or route change, so a session revoked in another tab stays stale until reload. **Revisit in Phase 2** when real authenticated data fetching lands — decide whether to add focus/route re-validation or accept the SPA default.
+- **`AuthProvider` exposes `user` in context but nothing consumes it yet.** Intentional foundation. **Use in Phase 2** (e.g. pre-fill the non-editable profile email from `user.email`).
+- **Homepage `CtaButtons` always link to `/login`** regardless of auth — the feature-01 deferred "→ `/dashboard` if authenticated" branch. Now that `useAuth()` exists, wire this whenever the homepage is next touched.
+- **Minor convention:** `AuthProvider` props are typed inline rather than via the project's `type Props = { … }` pattern — tidy up when convenient.
+
+_When `/remember save` is next run, fold these into `memory.md` so they survive across sessions._

@@ -27,14 +27,28 @@ The `--font-sans` variable is already declared in `@theme` in globals.css. Apply
 
 ---
 
+## Auth Pages
+
+All auth pages (login, and any future sign-in / verification / reset pages) use one shared layout: a centered **split card** on the page background. This is the source-of-truth layout for auth — match it.
+
+- Page shell: `flex min-h-screen items-center justify-center bg-background p-6`
+- Card: `grid max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface` (16px card radius token) + standard card shadow; `md:grid-cols-2` (stacks to one column on mobile)
+- **Left panel (brand / context):** soft dual-radial gradient using `var(--color-accent-light)` + `var(--color-info-light)` over `bg-surface`, `md:border-r md:border-border`, generous padding (`p-10 md:p-12`), `flex flex-col justify-between`. Holds a pill badge at top (`rounded-full border border-border` + accent icon), a large headline (`text-4xl sm:text-5xl font-bold tracking-tight text-text-primary`), a supporting paragraph (`text-text-secondary`), and a muted footnote (`text-text-muted`). The gradient is allowed here because this brand panel is a hero-style shell, not a content card (see Do Nots).
+- **Right panel (action):** plain `bg-surface`, `flex flex-col justify-center`, same padding. Holds an eyebrow (`text-sm text-text-secondary`), the wordmark (`text-3xl font-bold text-text-primary`), a one-line instruction, then the provider buttons.
+- **Provider buttons:** full width, `rounded-md border border-border bg-surface px-4 py-3 text-sm font-medium text-text-primary hover:bg-surface-secondary` (8px button radius token), `inline-flex items-center justify-center gap-3`, with a disabled state (`disabled:cursor-not-allowed disabled:opacity-60`) for the redirecting state. Icons are inline SVGs using token colors (`text-accent` / `text-text-primary`) — never hardcoded brand hex.
+- Error text: `text-center text-xs text-error`.
+
+---
+
 ## Navbar
 
 Three nav items: Dashboard, Find Jobs, Profile.
 
-- Active item: `color: #7C5CFC`, font-weight 500, 14px
-- Inactive item: `color: #4A5565`, font-weight 500, 14px
+- Active item: `text-accent` (#7C5CFC), font-weight 500, 14px — resolved from the current route via `usePathname`
+- Inactive item: `text-text-dark` (#364153), font-weight 500, 14px
 - No underline — active state is color change only
 - Navbar always white background, full viewport width
+- Auth-aware right control: logged out → "Start for free" dark CTA (`/login`); logged in → `SignOutButton`
 
 ---
 
@@ -191,7 +205,7 @@ This project uses Tailwind v4. Tokens are defined with `@theme` in globals.css �
 
 - Never use Tailwind's built-in color classes (`bg-purple-500`, `text-gray-600`) — use project tokens only
 - Never define colors in `tailwind.config.ts` — use `@theme` in globals.css
-- Never add gradients to card backgrounds
+- Never add gradients to **content** card backgrounds (dashboard, job, profile cards — always white). Page-level hero/auth shells (Hero, CtaSection, the auth split card's brand panel) may use the soft token gradients.
 - Never use more than one font weight in a single UI element
 - Never show raw error messages to users — always show human readable text
 - Never stack more than 2 levels of border radius inside each other

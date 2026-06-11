@@ -32,62 +32,55 @@ Never rely on general training knowledge alone for library APIs — they change 
 
 ### Client vs Server
 
-Two separate instances — never mix them:
+> **Correction (verified against the installed SDK, feature 02):** the package is **`@insforge/sdk`**, not `@insforge/ssr`. Auth is client-session, so the browser client is the primary surface. The Supabase-style `getAll`/`setAll` cookie server client does not exist.
 
 ```typescript
-// lib/insforge-client.ts — browser context only
-import { createBrowserClient } from "@insforge/ssr";
+// lib/insforge-client.ts — browser context (auth + data)
+import { createClient } from "@insforge/sdk";
 
-export const insforge = createBrowserClient(
-  process.env.NEXT_PUBLIC_INSFORGE_URL!,
-  process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!,
-);
+const baseUrl = process.env.NEXT_PUBLIC_INSFORGE_URL;
+const anonKey = process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY;
+if (!baseUrl || !anonKey) {
+  throw new Error("Missing NEXT_PUBLIC_INSFORGE_URL or NEXT_PUBLIC_INSFORGE_ANON_KEY");
+}
+export const insforge = createClient({ baseUrl, anonKey });
 ```
 
 ```typescript
-// lib/insforge-server.ts — server context only
-import { createServerClient } from "@insforge/ssr";
-import { cookies } from "next/headers";
+// lib/insforge-server.ts — server context (added in Phase 2 when first needed)
+// Access token is passed in from the client; there is no shared server session cookie.
+import { createServerClient } from "@insforge/sdk/ssr";
 
-export const createInsforgeServer = async () => {
-  const cookieStore = await cookies();
-  return createServerClient(
-    process.env.NEXT_PUBLIC_INSFORGE_URL!,
-    process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => cookieStore.getAll(),
-        setAll: (cookiesToSet) => {
-          cookiesToSet.forEach(({ name, value, options }) =>
-            cookieStore.set(name, value, options),
-          );
-        },
-      },
-    },
-  );
-};
+export function createInsforgeServer(accessToken?: string) {
+  return createServerClient({ accessToken });
+}
 ```
 
 **Rules:**
 
 - Browser client — Client Components, browser-side auth state, realtime subscriptions
-- Server client — Server Components, API routes, Server Actions, agent functions
-- Never use browser client in server context
-- Never use server client in browser context
+- Server client — API routes / Server Actions / agent functions, created with the caller's access token
+- Always scope every query to `user_id`
 
 ---
 
 ### Auth
 
 ```typescript
-// Get current user in server context
-const insforge = await createInsforgeServer();
-const {
-  data: { user },
-  error,
-} = await insforge.auth.getUser();
-if (!user) redirect("/login");
+// Client context (Client Component) — read the current user
+const { data, error } = await insforge.auth.getCurrentUser(); // NOT getUser()
+if (!data?.user) router.replace("/login");
+
+// Start OAuth (Google / GitHub)
+await insforge.auth.signInWithOAuth("google", {
+  redirectTo: `${window.location.origin}/auth/callback`,
+});
+
+// Log out
+await insforge.auth.signOut();
 ```
+
+The `/auth/callback` page is where the SDK completes the OAuth code exchange (it auto-detects `insforge_code` on init). Protect pages with the client-side `AuthGuard` component.
 
 ---
 

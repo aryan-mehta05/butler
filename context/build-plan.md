@@ -32,6 +32,8 @@ Build the complete homepage UI.
 
 InsForge authentication — Google and GitHub OAuth.
 
+**Pre-step (decide before building):** does auth / route protection need a server-readable session cookie? If no → client-session + client-side `AuthGuard` (the model used here). If yes → the server-owned-cookie + `proxy.ts` migration in `architecture.md`. See `architecture.md` → "Decision checkpoint".
+
 **UI:**
 
 - Login page — Google OAuth button, GitHub OAuth button
