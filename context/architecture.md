@@ -200,6 +200,10 @@ URL saved to profiles table
 
 ## InsForge Database Schema
 
+> **As built (feature 04) — read before writing any query.** All four tables + the private `resumes` bucket are live in InsForge with **RLS enabled**. Two clarifications override the "Notes" column below:
+> - **FK targets are `auth.users(id)`, not `profiles`.** Every `user_id` and `profiles.id` → `auth.users(id) ON DELETE CASCADE`. This decouples job/run/log inserts from profile-row existence. `jobs.run_id → agent_runs(id) ON DELETE SET NULL`. The "References profiles" wording below is conceptual (`profiles.id` *is* the auth user id) — the literal FK points at `auth.users`.
+> - **RLS keys on `auth.uid()`** (JWT-derived), via four named per-operation policies per table for the `authenticated` role. This is auth-model-agnostic: the client-session ↔ server-owned-cookie migration (see Decision checkpoint) needs **no schema or policy change**. There is no `service_role` — server writes must carry the user's access token. Steadfast layer (tables/columns/FKs/CHECKs) vs swappable layer (policies/trigger/grants/storage paths). DB-enforced CHECKs: `jobs.source`, `agent_runs.status`, `agent_logs.level`. `profiles.updated_at` is trigger-maintained.
+
 ### `profiles`
 
 | Column              | Type        | Notes                                        |

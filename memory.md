@@ -1,40 +1,45 @@
-# Memory — PostHog Event Tracking (Feature 03)
+# Memory — Database Schema (Feature 04)
 
-Last updated: 2026-06-10
+Last updated: 2026-06-11
 
 ## What was built
 
-- **Engagement event tracking** on top of the PostHog wizard's existing init. New files:
-  - `lib/analytics.ts` — client event helpers (posthog-js).
-  - `lib/posthog-server.ts` — server event helpers (posthog-node, `flushAt:1`/`flushInterval:0`, always `shutdown()`).
-  - `components/analytics/TrackSection.tsx` — IntersectionObserver section-view tracker (non-visual wrapper).
-- New events wired & verified live: `nav_clicked` (Navbar links), `cta_clicked` (Navbar "Start for free" + homepage CTAs), `homepage_section_viewed` (5 below-the-fold landing sections).
-- Routed all of the wizard's inline `posthog.capture` calls (`app/(auth)/login/page.tsx`, `app/(auth)/auth/callback/page.tsx`, `components/auth/SignOutButton.tsx`, `components/homepage/CtaButtons.tsx`) through the typed helpers — single source of truth. `identify()`/`reset()`/`captureException()` left as direct lifecycle calls.
-- Registered every event in `context/code-standards.md`; reconciled doc drift in `context/library-docs.md` + `context/project-overview.md`. Marked feature 03 complete in `context/progress-tracker.md`; updated `context/ui-registry.md`.
+Feature 04 (Database Schema) — complete. All InsForge infra created via MCP tools (`run-raw-sql`, `create-bucket`) and verified live. No app/UI code (pure backend infra).
+
+- **Four tables** in `public`: `profiles` (24 cols), `agent_runs` (8), `jobs` (23), `agent_logs` (7) — columns per `architecture.md`.
+- **RLS enabled on all four**, 16 total policies — four **named per-operation** policies each (`*_select_own` / `_insert_own` / `_update_own` / `_delete_own`) for the `authenticated` role. `profiles` keys on `id = auth.uid()`; the other three on `user_id = auth.uid()`.
+- **CHECK constraints** (DB-enforced) on the hard invariants only: `jobs.source ∈ (search,url)`, `agent_runs.status ∈ (running,completed,failed)`, `agent_logs.level ∈ (info,success,warning,error)`. Profile enums left free text.
+- **`updated_at` trigger** (`public.set_updated_at()` BEFORE UPDATE on `profiles`) + 6 user-scoped indexes (jobs `(user_id,found_at DESC)` & `(user_id,match_score DESC)`, agent_runs `(user_id,started_at DESC)`, agent_logs `(user_id,created_at DESC)`, plus `run_id` indexes).
+- **Private `resumes` storage bucket** (`isPublic: false`).
+- **Docs updated:** `context/progress-tracker.md` (04 checked, status → next is 05, full decision record), `context/library-docs.md` (new "Schema & RLS (live)" section + corrected private-bucket Storage guidance), `context/architecture.md` ("As built" note reconciling FK/RLS drift). `ui-registry.md` untouched (no UI).
 
 ## Decisions made
 
-- **Init lives in `instrumentation-client.ts`** (Next 15.3+ client-instrumentation hook), NOT the build-plan's `lib/posthog-client.ts` + root-layout approach. Browser token env var is `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` (not the build-plan's `NEXT_PUBLIC_POSTHOG_KEY`).
-- **Client/server split:** client events live in `lib/analytics.ts` — `posthog.identify()` in `AuthProvider` attaches `distinct_id`, so client events do NOT pass `userId`. Server events live in `lib/posthog-server.ts` — they pass `userId` as both `distinctId` and a property (no identify context server-side). `job_search_started` = client; `job_found` / `profile_completed` / `company_researched` = server.
-- All ingestion goes through the `/ingest` reverse proxy; proxy destination is now driven by `NEXT_PUBLIC_POSTHOG_HOST` in `next.config.ts` (was hardcoded), assets host derived from it.
+- **Schema built to be steadfast across future auth changes** (explicit user requirement). RLS keys on `auth.uid()` (= `auth.jwt()->>'sub'`, JWT-derived). The client-session → server-owned-cookie migration in `architecture.md` only moves *where the JWT lives* (header → httpOnly cookie) — same token, so `auth.uid()` resolves identically and **no schema or policy change is required**. Steadfast layer = tables/columns/types/FKs/CHECKs; swappable layer = RLS policies / `updated_at` trigger / grants / storage path convention (all independent, idempotent objects). New needs = non-breaking `ALTER TABLE ADD COLUMN`, never a rebuild.
+- **FKs target `auth.users(id)`, NOT `profiles`** — `architecture.md` said "References profiles" but FK'ing to `auth.users(id) ON DELETE CASCADE` decouples job/run/log inserts from profile-row existence (agent can write before a profile exists). `profiles.id` also → `auth.users(id)`. `jobs.run_id → agent_runs ON DELETE SET NULL`; `agent_logs.run_id → agent_runs CASCADE`, `agent_logs.job_id → jobs SET NULL`.
+- **CHECK constraints on hard invariants only** (not all enum-ish columns) — profile enums (`experience_level`, `remote_preference`, `cover_letter_tone`, `work_authorization`) stay free text for flexibility.
+- **`updated_at` trigger only** — profile row created lazily by the app in feature 06, no trigger on `auth.users`.
+- **Bucket private + app-enforced `{user_id}/` paths** — `create-bucket` only exposes `isPublic` true/false; no per-folder ownership at the bucket layer, so isolation is the path convention in app code, not hard per-object ownership.
+- **`jobs` "tailored fields" omitted** — `build-plan.md` mentions them but `architecture.md` lists none and tailoring is out of scope; non-breaking ADD COLUMN if ever needed.
 
 ## Problems solved
 
-- **posthog-js drops events from bot user-agents by default** (`opt_out_useragent_filter:false`). Playwright's `chrome-headless-shell` reports `HeadlessChrome` (+ `navigator.webdriver`), so ALL captures are silently dropped — looks broken but isn't. Verify analytics with the **full "Google Chrome for Testing" build** (cached at `~/Library/Caches/ms-playwright/chromium-1223/...`), not the headless shell. UA-string spoofing alone is insufficient (Client Hints still leak HeadlessChrome).
-- `window.posthog` is undefined under the module-import init (instrumentation-client.ts) — inspect/verify via network capture, not a global.
-- OAuth redirect navigates away before posthog flushes `sign_in_started`, so it couldn't be observed in the verify harness (not a bug — identical helper path to the verified events).
+- **InsForge is Supabase-shaped:** confirmed via `run-raw-sql` that it has an `auth.users` table and `auth.uid()` / `auth.jwt()` / `auth.role()` functions; `auth.users.id` is uuid. RLS is the standard Postgres model.
+- **No `service_role` in this instance** — only `anon` and `authenticated` roles exist. Consequence: **every server-side write must carry the user's access token** (`createServerClient({ accessToken })`) or RLS rejects it. There is no admin bypass for app code; admin DDL only via the `run-raw-sql` MCP tool. This is locked in for features 10 & 13 (agent writes).
+- **Private bucket means `getPublicUrl()` won't work** — resume reads need authenticated `download()` (or a signed URL). Flagged for feature 06.
 
 ## Current state
 
-- Engagement events verified firing through `/ingest` via Playwright (`$pageview`, `$autocapture`, `$set`, `homepage_section_viewed`, `nav_clicked`, `cta_clicked`); **0** requests leaked directly to posthog.com. `tsc` + `next build` both clean.
-- Product-event helpers are **stubs** — the underlying features don't exist yet, so `lib/posthog-server.ts` is currently unused.
-- App is still at Phase 1. `/dashboard`, `/profile`, `/find-jobs` are `ComingSoon` placeholders.
+- DB layer fully live and verified (tables, RLS, policies, CHECKs, indexes, trigger, bucket all confirmed via `pg_class`/`pg_constraint`/`pg_policy` queries).
+- App is still at Phase 1 end. `/dashboard`, `/profile`, `/find-jobs` are still `ComingSoon` placeholders. No code reads/writes these tables yet.
+- `lib/insforge-server.ts` still NOT created (deferred to Phase 2 — first needed in feature 06). `lib/posthog-server.ts` product-event helpers still stubs.
 
 ## Next session starts with
 
-- **Feature 04 — Database Schema** (next per `context/build-plan.md`): create `profiles`, `agent_runs`, `jobs` (incl. tailored fields + `company_research` jsonb + `source` 'search'|'url'), and `agent_logs` tables; create `resumes` storage bucket (authenticated access only); add RLS policies on all four tables always filtering by `user_id`. Use the InsForge MCP tools (`run-raw-sql`, `create-bucket`) for infra.
+- **Feature 05 — Profile Page (Full UI)** (start of Phase 2, per `context/build-plan.md`): build the complete profile page UI with **mock data only, no save logic**. Sections: profile-needs-attention banner (completion ring + missing-field tags), Resume upload area (drag/drop, PDF-only, Select Resume + Generate Resume buttons), and the Profile Information form — Personal Info, Professional Info, Work Experience (up to 3 roles), Education, Job Preferences — plus Save Profile button. Read `ui-tokens.md` / `ui-rules.md` / `ui-registry.md` first; run `/imprint` after to capture new component patterns. Consider `/architect` before building.
 
 ## Open questions
 
-- Keep the unused `lib/posthog-server.ts` stub now, or remove it until Phase 2 first needs a server-side event? (Left in to satisfy build-plan feature 03's `lib/posthog-server.ts` requirement.)
-- Auth events (`sign_in_started`, `sign_in_error`, `sign_in_completed`, `sign_out_clicked`) are verified by code path but not observed live — confirm during a later phase that actually runs the OAuth round-trip.
+- **Feature 06 (Profile Save):** decide the private-bucket read approach — authenticated `download()` + object URL vs signed URL. Verify the exact SDK method against the storage SDK docs at that point. Also: `lib/insforge-server.ts` gets created here (`createServerClient({ accessToken })`).
+- Keep the unused `lib/posthog-server.ts` stub, or remove until Phase 2 first fires a server event? (carried over — still open.)
+- Auth events (`sign_in_started`, etc.) verified by code path but not observed live — confirm in a later phase that runs the OAuth round-trip. (carried over.)

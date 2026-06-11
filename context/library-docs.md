@@ -117,10 +117,26 @@ const { error } = await insforge
 
 ---
 
+### Schema & RLS (live since feature 04)
+
+All four tables (`profiles`, `agent_runs`, `jobs`, `agent_logs`) and the private `resumes` bucket exist in InsForge. **RLS is on** — the DB enforces ownership; app-level `user_id` filtering is correctness/clarity, not the security boundary.
+
+- **Identity:** RLS keys on `auth.uid()` (= `auth.jwt()->>'sub'`). This is purely JWT-derived, so it works identically under the current client-session model and any future server-owned-cookie migration — **the schema and policies do not change** when auth's storage mechanism changes. Tables/columns/FKs/CHECKs are the steadfast layer; RLS policies, the `updated_at` trigger, and grants are independently replaceable objects.
+- **Policies:** four named per-operation policies per table (`*_select_own` / `_insert_own` / `_update_own` / `_delete_own`) for the `authenticated` role. `profiles` matches on `id = auth.uid()`; the others on `user_id = auth.uid()`.
+- **No `service_role`** exists in this instance (only `anon` / `authenticated`). So **every server-side write must carry the user's access token** (`createServerClient({ accessToken })`) — a tokenless server client cannot satisfy `auth.uid()` and its writes will be rejected by RLS. There is no admin bypass for app code; admin DDL goes through the `run-raw-sql` MCP tool only.
+- **FK targets:** `profiles.id` and every `user_id` → `auth.users(id) ON DELETE CASCADE`. `jobs.run_id → agent_runs(id) ON DELETE SET NULL` (nullable — url-sourced jobs have no run). Inserting a job/run does **not** require a `profiles` row to exist first.
+- **CHECK constraints (DB-enforced):** `jobs.source ∈ ('search','url')`, `agent_runs.status ∈ ('running','completed','failed')`, `agent_logs.level ∈ ('info','success','warning','error')`. Profile enums are free text — validate in app code.
+- `profiles.updated_at` is auto-maintained by a BEFORE UPDATE trigger — do not set it manually. The profile row is created lazily on first save (feature 06).
+- Array columns default to `'{}'` and `work_experience`/`education` to `'[]'`/`'{}'` — never null; safe to read without null guards.
+
+---
+
 ### Storage
 
+> **The `resumes` bucket is PRIVATE (`isPublic: false`, created in feature 04).** It is not world-readable, so `getPublicUrl()` does **not** return an accessible link. Reads go through the authenticated `download()` (returns a Blob) using the same user's session. The `create-bucket` tool only offers `isPublic` true/false — there is no per-folder ownership at the bucket layer, so isolation is enforced by the `{user_id}/` path convention in app code. Confirm the exact SDK method for serving/displaying a private file (signed URL vs `download()` + object URL) against the storage SDK docs when building feature 06.
+
 ```typescript
-// Upload file
+// Upload file (the upload path carries the user_id — the isolation convention)
 const { data, error } = await insforge.storage
   .from("resumes")
   .upload(`${userId}/resume.pdf`, fileBuffer, {
@@ -128,12 +144,8 @@ const { data, error } = await insforge.storage
     upsert: true, // overwrites existing file
   });
 
-// Get public URL
-const { data } = insforge.storage
-  .from("resumes")
-  .getPublicUrl(`${userId}/resume.pdf`);
-
-const url = data.publicUrl;
+// Store BOTH the returned url and key in the DB (see storage-sdk: upload returns {url, key})
+// resume_pdf_url ← data.url
 ```
 
 **Storage paths:**
@@ -143,8 +155,10 @@ const url = data.publicUrl;
 **Rules:**
 
 - Always use `upsert: true` for base resume uploads — overwrites existing file
-- Always save the public URL back to the DB after upload
+- Bucket is private — never assume a public URL; serve via authenticated `download()` (revisit in feature 06)
+- Always save the returned URL/key back to the DB after upload
 - Never write files to disk — always upload buffer directly to storage
+- Isolation is the `{user_id}/` path + RLS-protected DB reference — never list/serve another user's path
 
 ---
 
