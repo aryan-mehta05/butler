@@ -19,7 +19,7 @@ export function Navbar(): JSX.Element {
 
   return (
     <header className="sticky top-0 z-50 h-16 w-full border-b border-border bg-surface">
-      <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between px-6 md:px-8">
+      <div className="mx-auto flex h-full max-w-7xl items-center justify-between px-6 md:px-8">
         <Link href="/" className="flex items-center">
           <Image
             src="/logo.png"

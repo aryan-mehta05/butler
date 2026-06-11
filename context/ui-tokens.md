@@ -21,7 +21,7 @@ className="bg-surface text-text-primary border-border"
 style={{ color: 'var(--color-text-primary)' }}
 
 // Never — hardcoded hex values
-className="bg-[#F6F7FB] text-[#101828]"
+className="bg-[#F6F7FB] text-text-primary"
 
 // Never — raw Tailwind color classes
 className="bg-purple-500 text-gray-600"
