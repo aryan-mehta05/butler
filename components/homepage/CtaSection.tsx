@@ -12,7 +12,7 @@ export function CtaSection() {
           minutes.
         </p>
         <div className="mt-8">
-          <CtaButtons />
+          <CtaButtons location="cta_section" />
         </div>
       </div>
     </section>

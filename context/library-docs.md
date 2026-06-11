@@ -540,60 +540,46 @@ const result = JSON.parse(response.choices[0].message.content!);
 
 **Check first:** Check AGENTS.md for an installed PostHog skill. If a PostHog MCP server is configured — use it. The skill/MCP will have the latest client and server patterns.
 
-### Client Setup (Browser)
+> **Reality (feature 03, set up via the PostHog wizard + the `integration-nextjs-app-router` skill):** init lives in **`instrumentation-client.ts`** (the Next.js 15.3+ client-instrumentation hook), **not** a `lib/posthog-client.ts` imported into the root layout. The browser token env var is **`NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN`** (not `NEXT_PUBLIC_POSTHOG_KEY`). All ingestion is sent through a **reverse proxy** at `/ingest` (rewrites in `next.config.ts`, destination from `NEXT_PUBLIC_POSTHOG_HOST`) so ad-blockers don't drop events. Two event homes: **`lib/analytics.ts`** (client, posthog-js) and **`lib/posthog-server.ts`** (server, posthog-node). Components/handlers call the typed helpers there — never `posthog.capture()` inline.
+
+### Client Setup (Browser) — `instrumentation-client.ts`
 
 ```typescript
-// lib/posthog-client.ts
 import posthog from "posthog-js";
 
-export function initPostHog() {
-  if (typeof window !== "undefined") {
-    posthog.init(process.env.NEXT_PUBLIC_POSTHOG_KEY!, {
-      api_host: process.env.NEXT_PUBLIC_POSTHOG_HOST!,
-      capture_pageview: false, // manual pageview tracking
-    });
-  }
-}
-
-// Capture event client-side
-posthog.capture("job_found", {
-  userId,
-  source: "search",
-  matchScore: score,
+posthog.init(process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN!, {
+  api_host: "/ingest", // reverse proxy → NEXT_PUBLIC_POSTHOG_HOST
+  ui_host: "https://us.posthog.com",
+  defaults: "2026-01-30", // enables autocapture + pageview/pageleave
+  capture_exceptions: true,
 });
 ```
 
-### Server Setup
+Client events go through typed helpers in `lib/analytics.ts`:
 
 ```typescript
-// lib/posthog-server.ts
-import { PostHog } from "posthog-node";
+import { trackJobSearchStarted } from "@/lib/analytics";
+trackJobSearchStarted(jobTitle, location); // no userId — see rule below
+```
 
-export const createPostHogServer = () =>
-  new PostHog(process.env.NEXT_PUBLIC_POSTHOG_KEY!, {
-    host: process.env.NEXT_PUBLIC_POSTHOG_HOST!,
-    flushAt: 1, // send immediately
-    flushInterval: 0, // no batching — Next.js functions are short-lived
-  });
+### Server Setup — `lib/posthog-server.ts`
 
-// Always use and shutdown in the same function
-const posthog = createPostHogServer();
-posthog.capture({
-  distinctId: userId,
-  event: "company_researched",
-  properties: { userId, jobId, company },
-});
-await posthog.shutdown(); // required — ensures event is sent
+Server events (agent runs, Server Actions) go through typed helpers there, which use a `posthog-node` client with `flushAt: 1` / `flushInterval: 0` and always `await shutdown()`:
+
+```typescript
+import { trackJobFound } from "@/lib/posthog-server";
+await trackJobFound(userId, "search", score); // userId is required server-side
 ```
 
 **Rules:**
 
-- Always call `await posthog.shutdown()` in server-side functions — events are lost without it
-- `flushAt: 1` and `flushInterval: 0` always set on server client
-- Event names must match exactly the list in `code-standards.md`
-- Always include `userId` as a property on every server-side event
-- Call `posthog.identify(userId)` after login on client side
-- Call `posthog.reset()` on logout on client side
+- Never call `posthog.capture()` inline — add/extend a typed helper in `lib/analytics.ts` (client) or `lib/posthog-server.ts` (server)
+- **`userId` on the client:** do **not** pass it — `posthog.identify(userId, …)` in `AuthProvider` already sets `distinct_id`, so every client event is attributed automatically
+- **`userId` on the server:** there is no `identify` context, so server helpers pass the id as **both** `distinctId` and a `userId` property
+- Server client always uses `flushAt: 1` + `flushInterval: 0`, and helpers always `await posthog.shutdown()` — events are lost without it
+- Which side fires which event: `job_search_started` is client (Find Jobs button); `job_found`, `profile_completed`, `company_researched` are server (agent / Server Action)
+- Event names must match exactly the table in `code-standards.md`
+- `posthog.identify()` after login and `posthog.reset()` on logout stay as direct lifecycle calls (in `AuthProvider` / `SignOutButton`) — they are not events
 
 ---
 

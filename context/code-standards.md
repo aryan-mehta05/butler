@@ -220,20 +220,36 @@ const insforge = await createInsforgeServer();
 
 ## PostHog Events
 
-All PostHog events must use these exact event names. Never invent new event names without adding them here first.
+All PostHog events must use these exact event names. Never invent new event names without adding them here first. This table is the single source of truth. Typed helpers fire them — **client** events from `lib/analytics.ts` (posthog-js), **server** events from `lib/posthog-server.ts` (posthog-node). Never call `posthog.capture()` inline.
 
-| Event                | When                                       | Key Properties             |
-| -------------------- | ------------------------------------------ | -------------------------- |
-| `job_search_started` | Find Jobs button clicked                   | userId, jobTitle, location |
-| `job_found`          | Each job discovered and saved              | userId, source, matchScore |
-| `profile_completed`  | User saves complete profile for first time | userId                     |
-| `company_researched` | Company research dossier generated         | userId, jobId, company     |
+`userId`: on **client** events it is **not** passed — `posthog.identify()` in `AuthProvider` attaches it. On **server** events it is required (passed as both `distinctId` and a `userId` property — there is no identify context server-side). The tables below list only the *additional* explicit properties.
 
-These four events are the only events in this project. Do not add more without updating this list first.
+### Product events (Phases 2–5 — helpers stubbed now, fire when each feature lands)
+
+| Event                | When                                        | Side   | Helper home           | Explicit Properties |
+| -------------------- | ------------------------------------------- | ------ | --------------------- | ------------------- |
+| `job_search_started` | Find Jobs button clicked                    | client | `lib/analytics.ts`    | jobTitle, location  |
+| `job_found`          | Each job discovered and saved (agent)       | server | `lib/posthog-server.ts` | source, matchScore |
+| `profile_completed`  | saveProfile Server Action, first complete   | server | `lib/posthog-server.ts` | —                  |
+| `company_researched` | Research agent writes the dossier           | server | `lib/posthog-server.ts` | jobId, company     |
 
 `job_found` powers the Jobs Found Over Time and Match Score Distribution dashboard charts.
 `company_researched` powers the Company Research Activity dashboard chart.
 Always fire these with correct properties.
+
+### Engagement & auth events (Phase 1 — wired)
+
+| Event                     | When                                          | Explicit Properties |
+| ------------------------- | --------------------------------------------- | ------------------- |
+| `sign_in_started`         | Google/GitHub OAuth button clicked            | provider            |
+| `sign_in_error`           | OAuth sign-in initiation failed               | provider, error     |
+| `sign_in_completed`       | OAuth callback resolved, user authenticated   | —                   |
+| `sign_out_clicked`        | Sign Out button clicked                       | —                   |
+| `cta_clicked`             | Landing-page or navbar CTA clicked            | label, location     |
+| `nav_clicked`             | Navbar destination link clicked               | item, href          |
+| `homepage_section_viewed` | A landing-page section scrolls into view      | section             |
+
+Do not add events beyond this table without registering them here first.
 
 ---
 
@@ -250,8 +266,8 @@ All environment variables defined in `.env.local` for development. Never hardcod
 | `OPENAI_API_KEY`                | agent/ functions       |
 | `ADZUNA_APP_ID`                 | lib/adzuna.ts          |
 | `ADZUNA_APP_KEY`                | lib/adzuna.ts          |
-| `NEXT_PUBLIC_POSTHOG_KEY`       | lib/posthog-client.ts  |
-| `NEXT_PUBLIC_POSTHOG_HOST`      | lib/posthog-client.ts  |
+| `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` | instrumentation-client.ts |
+| `NEXT_PUBLIC_POSTHOG_HOST`      | instrumentation-client.ts |
 
 `NEXT_PUBLIC_` prefix means the variable is exposed to the browser. Never add `NEXT_PUBLIC_` to secret keys.
 

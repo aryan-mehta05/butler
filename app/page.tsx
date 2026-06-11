@@ -1,5 +1,6 @@
 import { Footer } from "@/components/layout/Footer";
 import { Navbar } from "@/components/layout/Navbar";
+import { TrackSection } from "@/components/analytics/TrackSection";
 import { Confidence } from "@/components/homepage/Confidence";
 import { CtaSection } from "@/components/homepage/CtaSection";
 import { DashboardPreview } from "@/components/homepage/DashboardPreview";
@@ -13,11 +14,21 @@ export default function Home() {
       <Navbar />
       <main className="flex-1">
         <Hero />
-        <DashboardPreview />
-        <Features />
-        <Confidence />
-        <Testimonial />
-        <CtaSection />
+        <TrackSection section="dashboard_preview">
+          <DashboardPreview />
+        </TrackSection>
+        <TrackSection section="features">
+          <Features />
+        </TrackSection>
+        <TrackSection section="confidence">
+          <Confidence />
+        </TrackSection>
+        <TrackSection section="testimonial">
+          <Testimonial />
+        </TrackSection>
+        <TrackSection section="cta_section">
+          <CtaSection />
+        </TrackSection>
       </main>
       <Footer />
     </>

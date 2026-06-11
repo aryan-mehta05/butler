@@ -91,6 +91,12 @@ _Imprinted 2026-06-10. All buttons share: `rounded-md` (8px), `text-sm font-medi
 - Shell: `flex flex-1 flex-col items-center justify-center gap-2 bg-background px-6 py-16 text-center` (fills the protected layout's content region); title `text-2xl font-bold tracking-tight text-text-primary`; subtext `text-sm text-text-secondary` ("Coming in {phase}.")
 - Used by the `(protected)` placeholder pages (`/dashboard`, `/profile`, `/find-jobs`), each rendered inside `<AuthGuard>` via `app/(protected)/layout.tsx`.
 
+### Analytics
+
+**TrackSection** — `components/analytics/TrackSection.tsx`
+
+- Non-visual wrapper (renders a plain `<div>` around its children, no styling). Uses an `IntersectionObserver` to fire the `homepage_section_viewed` PostHog event once when a section scrolls into view (`threshold: 0`, `rootMargin: "0px 0px -15% 0px"` — height-independent so tall sections still register). No visual pattern to match — included here only so it isn't mistaken for a missing component. Client event helpers live in `lib/analytics.ts`; server-side helpers in `lib/posthog-server.ts`.
+
 ### Homepage
 
 **CtaButtons** — `components/homepage/CtaButtons.tsx` (shared by Hero + CtaSection)

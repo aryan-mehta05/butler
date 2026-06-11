@@ -206,12 +206,16 @@ Full width layout on all pages. No sidebar.
 
 ## PostHog Events
 
+Full registry (incl. engagement/auth events) lives in `code-standards.md`. The four product events:
+
 ```typescript
-job_search_started; // { userId, jobTitle, location }
-job_found; // { userId, source, matchScore }
-profile_completed; // { userId }
-company_researched; // { userId, jobId, company }
+job_search_started; // client  — { jobTitle, location }
+job_found; // server  — { source, matchScore }
+profile_completed; // server  — {}
+company_researched; // server  — { jobId, company }
 ```
+
+`userId` is not an explicit property on client events — `posthog.identify()` attaches it. Server events pass it as both `distinctId` and a `userId` property (no identify context server-side). See `library-docs.md` → PostHog.
 
 ---
 

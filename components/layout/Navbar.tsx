@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { SignOutButton } from "@/components/auth/SignOutButton";
+import { trackCtaClicked, trackNavClicked } from "@/lib/analytics";
 
 const navItems = [
   { label: "Dashboard", href: "/dashboard" },
@@ -39,6 +40,7 @@ export function Navbar(): JSX.Element {
               <Link
                 key={item.href}
                 href={item.href}
+                onClick={() => trackNavClicked(item.label, item.href)}
                 className={`text-sm font-medium transition-colors hover:text-accent ${
                   isActive ? "text-accent" : "text-text-dark"
                 }`}
@@ -54,6 +56,7 @@ export function Navbar(): JSX.Element {
         ) : (
           <Link
             href="/login"
+            onClick={() => trackCtaClicked("Start for free", "navbar")}
             className="inline-flex items-center justify-center rounded-md bg-overlay-dark px-4 py-2 text-sm font-medium text-accent-foreground transition-opacity hover:opacity-90"
           >
             Start for free

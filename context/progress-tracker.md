@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 1 — Foundation
-**Last completed:** 02 Auth (login + OAuth callback + client AuthGuard — code complete, builds clean)
-**Next:** 03 PostHog Initialization
+**Last completed:** 03 PostHog Initialization (init + reverse proxy + identify wired by wizard; events registered in code-standards.md + engagement tracking added)
+**Next:** 04 Database Schema
 
 > ✅ **OAuth unblocked (2026-06-10):** `http://localhost:3000/auth/callback` is now in **InsForge dashboard → Auth → allowed redirect URLs**, and the admin `NEXT_PUBLIC_INSFORGE_API_KEY` was removed from `.env.local` (only the URL + anon key remain). The OAuth round-trip can now be tested locally. (Add the production callback URL when deploying.)
 
@@ -20,7 +20,7 @@ Update this file after every completed feature. Any AI agent reading this should
 
 - [x] 01 Homepage
 - [x] 02 Auth
-- [ ] 03 PostHog Initialization
+- [x] 03 PostHog Initialization
 - [ ] 04 Database Schema
 
 ### Phase 2 — Profile Page
@@ -70,6 +70,8 @@ Update this file after every completed feature. Any AI agent reading this should
 - **Dark CTA buttons** use `bg-overlay-dark` (#131316) per the design, not the purple `bg-accent` from the generic button spec — the landing page's primary CTAs are dark in the design (design is source of truth).
 - **Hero/CTA gradients** built with Tailwind arbitrary radial gradients referencing token CSS vars (`var(--color-accent-light)`, `var(--color-info-light)`) — no hardcoded hex, no card-background gradients (sections only).
 - The three preview screenshots (`dashboard-demo`, `jobs-lists`, `agnet-log`) already include their own browser/card/terminal chrome, so they're rendered directly with a shadow rather than re-framed.
+- **PostHog (feature 03):** the PostHog wizard wired init (`instrumentation-client.ts`), the reverse proxy (`next.config.ts` → `/ingest`), `identify()` (`AuthProvider`), and the auth/CTA captures. It shipped event names that weren't in `code-standards.md` — those plus new engagement events are now all **registered** in that doc's PostHog Events table (single source of truth), and the env-var drift (`NEXT_PUBLIC_POSTHOG_KEY` / `lib/posthog-client.ts`) was corrected everywhere (incl. `library-docs.md`) to the real `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` / `instrumentation-client.ts`. Engagement events (`nav_clicked`, `cta_clicked`, `homepage_section_viewed`) fire via `components/analytics/TrackSection.tsx` (IntersectionObserver, fires height-independently via bottom `rootMargin`).
+- **PostHog post-`/review` fixes:** (1) **client/server split** — `lib/analytics.ts` is client-only (posthog-js); created `lib/posthog-server.ts` (posthog-node, `flushAt:1`/`flushInterval:0`, always `shutdown()`) per build-plan, and moved the server-side product stubs (`job_found`, `profile_completed`, `company_researched`) there; only `job_search_started` stays client. (2) **single source** — routed every wizard inline `posthog.capture` (CtaButtons, SignOutButton, login, callback) through typed helpers; `identify()`/`reset()`/`captureException()` stay as direct lifecycle calls. (3) **`userId` rule reconciled** across `code-standards.md` + `library-docs.md` + `project-overview.md`: client omits it (identify attaches it), server passes it as `distinctId` + property. (4) `NEXT_PUBLIC_POSTHOG_HOST` wired into the `next.config.ts` proxy destination (no longer dead config). (5) `library-docs.md` PostHog section rewritten to match the live instrumentation-client.ts + proxy setup. Builds + `tsc` clean.
 
 ---
 

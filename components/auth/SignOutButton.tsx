@@ -3,6 +3,8 @@
 import { useState, type JSX } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { trackSignOutClicked } from "@/lib/analytics";
+import posthog from "posthog-js";
 
 export function SignOutButton(): JSX.Element {
   const router = useRouter();
@@ -11,6 +13,8 @@ export function SignOutButton(): JSX.Element {
 
   const handleSignOut = async (): Promise<void> => {
     setPending(true);
+    trackSignOutClicked();
+    posthog.reset();
     await signOut();
     router.replace("/login");
   };

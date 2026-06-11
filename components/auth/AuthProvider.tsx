@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { insforge } from "@/lib/insforge-client";
+import posthog from "posthog-js";
 
 type GetCurrentUserResult = Awaited<
   ReturnType<typeof insforge.auth.getCurrentUser>
@@ -41,6 +42,9 @@ export function AuthProvider({
       .then(({ data }) => {
         if (!active) return;
         if (data?.user) {
+          posthog.identify(data.user.id, {
+            email: data.user.email,
+          });
           setUser(data.user);
           setStatus("authed");
         } else {

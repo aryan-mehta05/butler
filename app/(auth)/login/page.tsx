@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { insforge } from "@/lib/insforge-client";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AuthSpinner } from "@/components/auth/AuthSpinner";
+import { trackSignInError, trackSignInStarted } from "@/lib/analytics";
+import posthog from "posthog-js";
 
 type OAuthProvider = "google" | "github";
 
@@ -32,6 +34,7 @@ function LoginCard(): JSX.Element {
   const handleOAuth = async (provider: OAuthProvider): Promise<void> => {
     setActionError(null);
     setPending(provider);
+    trackSignInStarted(provider);
     try {
       const { error: oauthError } = await insforge.auth.signInWithOAuth(
         provider,
@@ -39,11 +42,14 @@ function LoginCard(): JSX.Element {
       );
       if (oauthError) {
         console.error("[login/oauth]", oauthError);
+        trackSignInError(provider, oauthError.message);
         setActionError("Could not start sign-in. Please try again.");
         setPending(null);
       }
     } catch (err: unknown) {
       console.error("[login/oauth]", err);
+      trackSignInError(provider, err instanceof Error ? err.message : String(err));
+      posthog.captureException(err);
       setActionError("Could not start sign-in. Please try again.");
       setPending(null);
     }

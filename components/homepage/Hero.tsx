@@ -14,7 +14,7 @@ export function Hero() {
           companies, and gives you everything you need to stand out.
         </p>
         <div className="mt-8">
-          <CtaButtons />
+          <CtaButtons location="hero" />
         </div>
       </div>
     </section>
