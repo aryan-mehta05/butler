@@ -86,23 +86,30 @@ The `/auth/callback` page is where the SDK completes the OAuth code exchange (it
 
 ### DB Queries
 
+> **The DB API is `insforge.database.from(...)`** (verified against the installed `@insforge/sdk@1.4.0` — there is no top-level `insforge.from`). The query builder is the standard PostgREST builder, so `.select/.insert/.update/.delete/.upsert/.eq/.in/.order/.range/.single/.maybeSingle` are all available.
+
 ```typescript
 // Read
-const { data, error } = await insforge
+const { data, error } = await insforge.database
   .from("jobs")
   .select("*")
   .eq("user_id", user.id)
   .order("found_at", { ascending: false });
 
 // Insert
-const { data, error } = await insforge
+const { data, error } = await insforge.database
   .from("jobs")
   .insert({ user_id: user.id, title, company, match_score })
   .select()
   .single();
 
+// Upsert (lazy-created rows keyed on a unique column, e.g. profiles.id)
+const { error } = await insforge.database
+  .from("profiles")
+  .upsert(row, { onConflict: "id" });
+
 // Update
-const { error } = await insforge
+const { error } = await insforge.database
   .from("jobs")
   .update({ company_research: dossier })
   .eq("id", jobId)
@@ -111,9 +118,11 @@ const { error } = await insforge
 
 **Rules:**
 
+- API is `insforge.database.from(...)` — never `insforge.from(...)`
 - Always scope queries to `user_id` — never query without user filter
 - Always handle the `error` return — never assume success
-- Use `.single()` when expecting exactly one row
+- Use `.single()` when expecting exactly one row, `.maybeSingle()` when it may be absent (returns `null`, no error)
+- **User-scoped reads/writes currently run on the browser client** (client-session; no server token) — wrap them in a `lib/<feature>.ts` data module, not in components. See `lib/profile.ts` (feature 06).
 
 ---
 
@@ -123,7 +132,7 @@ All four tables (`profiles`, `agent_runs`, `jobs`, `agent_logs`) and the private
 
 - **Identity:** RLS keys on `auth.uid()` (= `auth.jwt()->>'sub'`). This is purely JWT-derived, so it works identically under the current client-session model and any future server-owned-cookie migration — **the schema and policies do not change** when auth's storage mechanism changes. Tables/columns/FKs/CHECKs are the steadfast layer; RLS policies, the `updated_at` trigger, and grants are independently replaceable objects.
 - **Policies:** four named per-operation policies per table (`*_select_own` / `_insert_own` / `_update_own` / `_delete_own`) for the `authenticated` role. `profiles` matches on `id = auth.uid()`; the others on `user_id = auth.uid()`.
-- **No `service_role`** exists in this instance (only `anon` / `authenticated`). So **every server-side write must carry the user's access token** (`createServerClient({ accessToken })`) — a tokenless server client cannot satisfy `auth.uid()` and its writes will be rejected by RLS. There is no admin bypass for app code; admin DDL goes through the `run-raw-sql` MCP tool only.
+- **No `service_role`** exists in this instance (only `anon` / `authenticated`). A tokenless server client cannot satisfy `auth.uid()` and its writes are rejected by RLS. **Feature-06 finding:** under our client-session OAuth flow the SDK exposes no server-readable token and no public client token accessor, so **user-scoped writes run on the authenticated browser client** (RLS resolves `auth.uid()` from the live session). True server-side writes wait on the server-owned-cookie migration (deferred — see `architecture.md`). Admin DDL goes through the `run-raw-sql` MCP tool only.
 - **FK targets:** `profiles.id` and every `user_id` → `auth.users(id) ON DELETE CASCADE`. `jobs.run_id → agent_runs(id) ON DELETE SET NULL` (nullable — url-sourced jobs have no run). Inserting a job/run does **not** require a `profiles` row to exist first.
 - **CHECK constraints (DB-enforced):** `jobs.source ∈ ('search','url')`, `agent_runs.status ∈ ('running','completed','failed')`, `agent_logs.level ∈ ('info','success','warning','error')`. Profile enums are free text — validate in app code.
 - `profiles.updated_at` is auto-maintained by a BEFORE UPDATE trigger — do not set it manually. The profile row is created lazily on first save (feature 06).
@@ -133,18 +142,15 @@ All four tables (`profiles`, `agent_runs`, `jobs`, `agent_logs`) and the private
 
 ### Storage
 
-> **The `resumes` bucket is PRIVATE (`isPublic: false`, created in feature 04).** It is not world-readable, so `getPublicUrl()` does **not** return an accessible link. Reads go through the authenticated `download()` (returns a Blob) using the same user's session. The `create-bucket` tool only offers `isPublic` true/false — there is no per-folder ownership at the bucket layer, so isolation is enforced by the `{user_id}/` path convention in app code. Confirm the exact SDK method for serving/displaying a private file (signed URL vs `download()` + object URL) against the storage SDK docs when building feature 06.
+> **The `resumes` bucket is PRIVATE (`isPublic: false`, created in feature 04).** It is not world-readable, so `getPublicUrl()` does **not** return an accessible link. Reads go through the authenticated `download(path)` (returns a Blob) using the same user's session. Isolation is enforced by the `{user_id}/` path convention in app code.
+>
+> **Correction (feature 06): `upload(path, file)` takes NO options — there is no `upsert`, `contentType`, etc.**, and same-key uploads **auto-rename** on the backend. To overwrite at a fixed path (the base resume), **`remove(path)` first, then `upload(path, file)`**. `upload` returns `{ data: { url, key, ... } }`.
 
 ```typescript
-// Upload file (the upload path carries the user_id — the isolation convention)
-const { data, error } = await insforge.storage
-  .from("resumes")
-  .upload(`${userId}/resume.pdf`, fileBuffer, {
-    contentType: "application/pdf",
-    upsert: true, // overwrites existing file
-  });
-
-// Store BOTH the returned url and key in the DB (see storage-sdk: upload returns {url, key})
+// Overwrite at a deterministic path: remove then upload (no upsert option)
+const bucket = insforge.storage.from("resumes");
+await bucket.remove(`${userId}/resume.pdf`); // ignore error if absent
+const { data, error } = await bucket.upload(`${userId}/resume.pdf`, file); // file: File | Blob
 // resume_pdf_url ← data.url
 ```
 
@@ -154,10 +160,10 @@ const { data, error } = await insforge.storage
 
 **Rules:**
 
-- Always use `upsert: true` for base resume uploads — overwrites existing file
-- Bucket is private — never assume a public URL; serve via authenticated `download()` (revisit in feature 06)
-- Always save the returned URL/key back to the DB after upload
-- Never write files to disk — always upload buffer directly to storage
+- `upload(path, file)` has no options — to overwrite, `remove()` then `upload()` (never rely on a non-existent `upsert`)
+- Bucket is private — never assume a public URL; serve via authenticated `download()` (used from feature 07/08 onward)
+- Always save the returned `data.url` back to the DB after upload
+- Never write files to disk — upload the `File`/`Blob` directly
 - Isolation is the `{user_id}/` path + RLS-protected DB reference — never list/serve another user's path
 
 ---
@@ -680,3 +686,35 @@ export async function POST(req: NextRequest) {
 - `pdfData.text` is raw unformatted text — GPT-4o handles the structure extraction
 - Always handle parse errors — some PDFs are image-based and return empty text
 - If `pdfData.text` is empty or very short — return error to user: "Could not extract text from this PDF. Please try a different file."
+
+---
+
+## libphonenumber-js
+
+Used by `components/profile/PhoneField.tsx` (feature 06b) for the country picker + as-you-type phone formatting.
+
+```typescript
+import {
+  AsYouType,
+  getCountries,
+  getCountryCallingCode,
+  parsePhoneNumber,
+  type CountryCode,
+} from "libphonenumber-js";
+
+// Country list for the dropdown (flag via emoji, name via Intl.DisplayNames)
+const countries = getCountries(); // ISO-3166 alpha-2[]
+getCountryCallingCode("US"); // "1"
+
+// Format as the user types (per selected country)
+new AsYouType("US").input("4155551234"); // "(415) 555-1234"
+
+// Restore country + national display from a stored E.164 value
+const parsed = parsePhoneNumber("+14155551234"); // parsed.country, parsed.nationalNumber
+```
+
+**Rules:**
+
+- The form/DB stores the **canonical E.164** string (`phone` column); `PhoneField` derives it via `AsYouType(country).getNumber()?.number` and re-parses it on load. Never store the display-formatted string.
+- Flag emoji are derived from the ISO code (regional-indicator code points) — no flag image assets. (Renders as letters on platforms without emoji-flag support, e.g. Windows.)
+- `AsYouType` formats partial input live; it can absorb a leading national-trunk digit (e.g. US "1") — expected for valid numbers, which never start with the trunk prefix.

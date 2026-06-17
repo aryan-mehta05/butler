@@ -53,7 +53,27 @@ _Added 2026-06-11. The reusable in-app primitives. **Build with these — never 
 
 **Field styles** — `components/ui/styles.ts`
 
-- `inputClass` (the full input/select/textarea class string) and `labelClass` (`text-xs font-medium uppercase tracking-wide text-text-secondary`). Imported by Field, SelectField (`${inputClass} appearance-none pr-9`), TagInput (`${inputClass} flex-1`), WorkExperienceItem (end-date input + `${inputClass} resize-y` textarea).
+- `inputClass` (the full input/select/textarea class string) and `labelClass` (`text-xs font-medium uppercase tracking-wide text-text-secondary`). Imported by every field primitive + the custom popover triggers (Combobox/MultiSelect/MonthYearPicker reuse `inputClass` on their trigger buttons for a consistent input look).
+
+**Modal** — `components/ui/Modal.tsx` (client)
+
+- Native `<dialog>` in the top layer (avoids `position: fixed`, which ui-rules forbids). Props `{ open, onClose, title, children }`; Esc + backdrop close; `X` close button in a bordered header; panel `rounded-2xl border border-border bg-surface … max-w-lg`, backdrop `backdrop:bg-overlay/40`. Mount it only while open so children re-init fresh. Used by `WorkExperienceModal`.
+
+**Combobox** — `components/ui/Combobox.tsx` (client)
+
+- Searchable single-select. Trigger styled with `inputClass`; popover (absolute, `z-20`) has a search box + filtered list (capped at 60). Optional `allowOther` adds an "Other (enter manually)…" row → switches to a free-text input with `otherHelperText`; a loaded value not in `options` auto-enters Other mode. Props: `label, value, onChange, options, placeholder?, allowOther?, otherHelperText?, error?`. Dismiss via `useClickOutside`. Used for **Institution Name** (US universities + Other).
+
+**MultiSelect** — `components/ui/MultiSelect.tsx` (client)
+
+- Searchable multi-select → neutral chips (same chip style as TagInput). Trigger `inputClass`; popover lists options minus already-selected; chips below with `X` remove. Props: `label, options, selected, onChange, placeholder?`. Used for **Industries Worked In**.
+
+**Popover shell (shared pattern — extract to `components/ui/Popover.tsx` when next touched)**
+
+- `Combobox`, `MultiSelect`, `PhoneField`, and `MonthYearPicker` all dismiss via `lib/useClickOutside.ts` and share the same popover shell + (for the searchable ones) search header:
+  - Shell: `absolute … z-20 mt-1 overflow-hidden rounded-md border border-border bg-surface shadow-[0px_1px_3px_rgba(0,0,0,0.1),0px_1px_2px_-1px_rgba(0,0,0,0.1)]`
+  - Search header: `flex items-center gap-2 border-b border-border px-3 py-2` + `Search` icon + a borderless `focus:outline-none` input
+  - List: `max-h-60 overflow-y-auto py-1`; option rows `w-full px-3 py-2 text-left text-sm hover:bg-surface-secondary`, selected → `font-medium text-accent`
+- **Directive for future work:** these classes are currently copy-pasted (consistent, not drift). When a **5th popover** is built — or whenever one of these is next substantially edited — extract this shell + search-header + outside-click wiring into a reusable **`components/ui/Popover.tsx`** and refactor the four onto it (keep it adaptable: accept trigger, optional search, and arbitrary content). Until then, **match these exact classes**.
 
 **Icons** — `lucide-react` (project standard; replaced all hand-authored inline SVGs 2026-06-11)
 
@@ -172,24 +192,28 @@ _Imprinted 2026-06-11 (feature 05); **refactored to shared primitives 2026-06-11
 
 - "Connected Accounts" `<Card>` between the needs-attention banner and the Resume card. Header (`h2` + `text-sm text-text-secondary` subtitle), then a `rounded-lg border border-border p-4 flex items-center justify-between` row: left = brand tile (`h-10 w-10 rounded-lg bg-linkedin-light text-linkedin` holding an inline LinkedIn glyph) + "LinkedIn" / "Not connected" text; right = `<Button variant="linkedin">Connect LinkedIn</Button>`. UI only — connect/import/apply is Phase 6. The LinkedIn glyph is an **allowed inline-SVG exception** (lucide has no `Linkedin` brand icon; `fill="currentColor"` + `text-linkedin`, never raw brand hex).
 
-**Form field primitives** — shared, controlled (value + onChange), label-wrapped for a11y
+**Form field primitives** — shared, controlled (value + onChange), label-wrapped for a11y. All accept an optional **`error?: string`** that renders a `role="alert" text-xs text-error` line below the control (feature-06b inline validation).
 
-- **Field** — `components/profile/Field.tsx`. Labeled text input using `labelClass` + `inputClass` (`components/ui/styles.ts`). Optional `icon` prop (a lucide icon) renders a `pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-muted` suffix; `disabled` is the read-only look (used for the pre-filled Email).
-- **SelectField** — `components/profile/SelectField.tsx`. Native `<select>` with `${inputClass} appearance-none pr-9` + a lucide `ChevronDown` (`h-4 w-4 text-text-muted`) absolutely positioned right. Options are `SelectOption[]` from `@/types`.
-- **TagInput** — `components/profile/TagInput.tsx` (client). `labelClass` label + (`${inputClass} flex-1` input + `<Button variant="secondary">Add</Button>`). Commits on Enter or Add. Tags are neutral pills: `inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1 text-xs font-medium text-text-dark` with a lucide `X` (`h-3 w-3`) remove button. (Profile skill/industry tags are neutral — distinct from the colored match-skill badges in ui-tokens.)
-- **WorkExperienceItem** — `components/profile/WorkExperienceItem.tsx`. One role in a nested `rounded-lg border border-border p-4` sub-card (note: `rounded-lg` inside the `rounded-2xl` Card — 2 radius levels, within the limit). Company/Title row, Start/End row (End has a `Currently working here` checkbox `h-3.5 w-3.5 rounded border-border accent-accent`; when checked the end-date input is disabled), Key Responsibilities `<textarea>` (`${inputClass} resize-y`). Start date uses Field's `icon` with a lucide `Calendar`. Top-right remove button (lucide `X`) shown when `canRemove`.
+- **Field** — `components/profile/Field.tsx`. Labeled text input using `labelClass` + `inputClass`. Optional `icon` suffix; `disabled` is the read-only look (pre-filled Email); `error`.
+- **SelectField** — `components/profile/SelectField.tsx`. Native `<select>` with `${inputClass} appearance-none pr-9` + lucide `ChevronDown`. `options: SelectOption[]`, `error`.
+- **TagInput** — `components/profile/TagInput.tsx` (client). Free-text tags: `labelClass` + (`${inputClass} flex-1` + `<Button variant="secondary">Add</Button>`), commit on Enter/Add, neutral chips with `X` remove, `error`. (Used for **Skills**. Industries moved to `MultiSelect` — pick from a list, not free text.)
+- **PhoneField** — `components/profile/PhoneField.tsx` (client). Country dropdown (emoji flag + `+code`, searchable, from `libphonenumber-js` `getCountries()`/`getCountryCallingCode` + `Intl.DisplayNames`) next to a `tel` input formatted as-you-type via `AsYouType(country)`. Stores **E.164** in the form (`onChange(e164)`), parses it back to country+national on load. `error`.
+- **MonthYearPicker** — `components/profile/MonthYearPicker.tsx` (client). Themed month+year popover (year stepper + 3-col month grid). Trigger styled with `inputClass` + lucide `Calendar`; value is `"January 2022"`. `label` optional (omitted for the End-Date column which has its own label row). Replaces the old plain date text inputs.
+- **WorkExperienceItem** — `components/profile/WorkExperienceItem.tsx`. Now the **controlled form body rendered inside the modal** (no border/remove button of its own). Company/Title row; Start/End via `MonthYearPicker` (End shows a `Present` box when "Currently working here" is checked); Key Responsibilities `<textarea>`.
+- **WorkExperienceCard** — `components/profile/WorkExperienceCard.tsx`. Compact saved-role card (`rounded-lg border p-4 flex items-center justify-between`): title · company + `Jan 2022 – Present` range; lucide `Pencil` (edit) + `Trash2` (delete) icon buttons. `deleting` dims it.
+- **WorkExperienceModal** — `components/profile/WorkExperienceModal.tsx` (client). Wraps `Modal` + `WorkExperienceItem` + footer (`Cancel` secondary / `Save role` primary, disabled until company+title). Mounted only while open so the draft inits fresh from `initial` (add = blank, edit = populated).
 
-**ProfileForm** — `components/profile/ProfileForm.tsx` (client orchestrator, owns all form state)
+**ProfileForm** — `components/profile/ProfileForm.tsx` (client orchestrator, owns all form state + load/save)
 
-- Renders the three cards in order: `CompletionIndicator` (only when `missing.length > 0`), `ResumeUpload`, then the **Profile Information** `<Card>`. Inside that card, sections are `<div className="flex flex-col divide-y divide-border">` with each section `flex flex-col gap-4` + `pb-8`/`py-8`/`pt-8` for thin separators. Section heading `h3 text-sm font-semibold text-text-primary`. Two-column field rows use `grid grid-cols-1 gap-4 sm:grid-cols-2`; full-width fields sit outside the grid.
-- Five sections: Personal Info, Professional Info, Work Experience (≤3 roles; **+ Add role** is `<Button variant="link" icon={<Plus/>}>`, hidden at 3), Education, Job Preferences. **Cover Letter Tone is intentionally omitted** (not in the design; cover letters are out of scope).
-- **Save Profile** — `<Button variant="primary" size="block" fullWidth>`. No handler yet (save logic is feature 06).
-- Completion is computed **live** from form state over a 10-field checklist; `percent` + `missing` flow to `CompletionIndicator`, so editing the form updates the banner in real time. Mock initial state matches the design (70%, missing Phone/Location/Education).
+- Loads the row on mount (`lib/profile.loadProfile`, spinner while loading), wires `Save Profile` (`saveProfile`, pending/error/"Profile saved." states), Email read-only from `useAuth().user.email`.
+- Sections + fields: Personal (Field, **PhoneField**, Field, Field, Field, **Work Authorization** `SelectField` w/ US options), Professional (Field, SelectField, Field, **Skills** TagInput, **Industries** MultiSelect), **Work Experience** (cards + "+ Add role" opens `WorkExperienceModal`; **delete persists immediately** via `saveProfile`, add/edit persist on Save Profile; ≤3 roles; empty-state hint), Education (degree SelectField, field Field, **Institution** `Combobox` US-universities + Other, year Field), Job Preferences.
+- **Inline validation:** `showErrors` flips true on first Save click; required fields then show `error` (Field/PhoneField/TagInput) or a `text-error` section note (work experience, education). Save still proceeds (partial profiles allowed, `is_complete=false`). Completion list in the card is the companion surface.
+- Completion computed live via `computeCompletion` (`lib/profile`); `percent`+`missing` → `CompletionIndicator`.
 
 **CompletionIndicator** — `components/profile/CompletionIndicator.tsx`
 
-- "Profile needs attention" banner — a `<Card className="flex items-center justify-between gap-6">`. Left: lucide `CircleAlert` (`h-5 w-5 text-error`) + `h2` title + `text-sm text-text-secondary` copy + missing-field pills `rounded-full bg-error/10 px-3 py-1 text-xs font-medium uppercase tracking-wide text-error`. Right: a 96px SVG progress ring — track `stroke-border-light`, fill `stroke-error` (the ring is always error-toned because this is an attention state), `strokeWidth=6`, `-rotate-90`, `strokeDasharray`/`strokeDashoffset` driven by `percent`, with centered `{percent}%` label. Props: `percent`, `missing`.
+- "Profile needs attention" card, shown until 100% (parent hides it at 100%). **5-tier color coding by `percent`** (see ui-tokens → Profile Completion Colors): the whole card is tinted with the tier color (`border-<tier>/30 bg-<tier>/10`), and the ring fill / `{percent}%` / `CircleAlert` / missing-field pills all use the tier color. Tier→class map uses literal strings (`stroke-error-dark`, `bg-warning/10`, …) so Tailwind generates them. Directive copy names the count of missing fields; the missing list renders as tier-colored pills (this is the #6 missing-field surface). Right side: 96px SVG ring (track `stroke-border-light`, fill = tier). Props: `percent`, `missing`. (No longer uses `<Card>` — it needs the tinted bg instead of white.)
 
 **ResumeUpload** — `components/profile/ResumeUpload.tsx` (client)
 
-- Resume `<Card>`. Dashed dropzone `flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed p-8 text-center` toggling `border-accent bg-accent-muted` on drag vs `border-border bg-surface-secondary`. lucide `CloudUpload` (`h-7 w-7 text-accent`), "Click to upload or drag and drop" + "PDF formatting only. Maximum file size 5MB." muted note. **Select Resume** is a `<label>`-wrapped hidden `<input type="file" accept="application/pdf">` styled with `buttonClasses("secondary","md")`. Footer row (border-top) pairs muted prompt text with `<Button variant="primary" icon={<FileText/>}>Generate Resume from Profile</Button>`. PDF-only filename capture only — no upload (feature 06/08).
+- Resume `<Card>`. Dashed dropzone toggling `border-accent bg-accent-muted` on drag. lucide `CloudUpload` (`h-7 w-7 text-accent`); **Select Resume** is a `<label>`-wrapped hidden file input styled with `buttonClasses("secondary","md")`. **Validates PDF + ≤5MB**, inline `text-error` on failure. Controlled by parent via props `onFileSelected(file|null)` + `selectedFileName` (ProfileForm owns the staged `File`, uploads it on Save Profile to `resumes/{user_id}/resume.pdf`). Footer pairs prompt text with `<Button variant="primary" icon={<FileText/>}>Generate Resume from Profile</Button>` (inert until feature 08).

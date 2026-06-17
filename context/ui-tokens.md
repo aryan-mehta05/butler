@@ -92,6 +92,7 @@ className="bg-purple-500 text-gray-600"
 
   /* Error — red */
   --color-error: #ef4444;
+  --color-error-dark: #b42318; /* completion tier: < 40% */
   --color-error-foreground: #ffffff;
 
   /* LinkedIn brand */
@@ -163,6 +164,19 @@ Match score bars and indicators use gradient stops based on score range:
 | 70-89%      | Green  | `text-success` / `bg-success-light`    |
 | 50-69%      | Orange | `text-warning`                         |
 | Below 50%   | Gray   | `text-text-muted`                      |
+
+### Profile Completion Colors
+
+The profile "needs attention" card (`CompletionIndicator`) is color-tiered by completion % — ring, `%`, alert icon, and missing-field tags all use the tier color, and the whole card is tinted with it at low opacity (`/10` bg, `/30` border) so content stays readable. (This color-coding was an explicit user request and intentionally supersedes the original error-red mockup for this card.)
+
+| Completion | Color       | Token            |
+| ---------- | ----------- | ---------------- |
+| < 40%      | Dark red    | `error-dark`     |
+| 40–59%     | Red         | `error`          |
+| 60–79%     | Amber       | `warning`        |
+| 80–89%     | Light green | `success-alt`    |
+| 90–99%     | Green       | `success`        |
+| 100%       | —           | card hidden      |
 
 ### Skills Badges
 

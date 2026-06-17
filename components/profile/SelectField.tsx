@@ -8,6 +8,7 @@ type Props = {
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
+  error?: string;
 };
 
 export function SelectField({
@@ -15,6 +16,7 @@ export function SelectField({
   value,
   onChange,
   options,
+  error,
 }: Props): JSX.Element {
   return (
     <label className="flex flex-col gap-1.5">
@@ -36,6 +38,11 @@ export function SelectField({
           aria-hidden="true"
         />
       </span>
+      {error ? (
+        <span role="alert" className="text-xs text-error">
+          {error}
+        </span>
+      ) : null}
     </label>
   );
 }

@@ -179,6 +179,8 @@ Full width layout on all pages. No sidebar.
 - Incomplete profile banner on dashboard
 - "Jobs by Adzuna" credit on all job listings
 - LinkedIn account connection — "Connected Accounts" card on the profile page to connect a LinkedIn account. **Now:** connection UI. **Future:** with the account connected, import jobs from LinkedIn and let the agent assist apply/search across all job types (LinkedIn Easy Apply and external-link postings) via LinkedIn workflows.
+- **Multi-source job integrations (future — Phase 7):** beyond Adzuna, pull jobs from additional sources — LinkedIn, Greenhouse, Workday, Glassdoor, JobRight — each normalized into the same `jobs` pipeline + GPT-4o scoring. Subject to a per-source feasibility/ToS spike (official API → partner → authenticated-account browser via Browserbase/Stagehand; never abusive scraping). Some (Glassdoor, Workday, JobRight) have restricted/partner-only/deprecated public APIs to validate first.
+- **Profile overview page (future — Phase 8):** `/profile` becomes a themed read/overview page (avatar, sectioned info with per-section completeness flags, attached-profile buttons for LinkedIn/GitHub/Portfolio, LinkedIn connected status, resume status); the current form moves to `/profile/edit`.
 
 ---
 
@@ -213,7 +215,7 @@ Full registry (incl. engagement/auth events) lives in `code-standards.md`. The f
 ```typescript
 job_search_started; // client  — { jobTitle, location }
 job_found; // server  — { source, matchScore }
-profile_completed; // server  — {}
+profile_completed; // client  — {}  (feature 06 — profile save runs client-side)
 company_researched; // server  — { jobId, company }
 ```
 

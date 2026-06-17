@@ -9,6 +9,7 @@ type Props = {
   type?: string;
   disabled?: boolean;
   icon?: ReactNode;
+  error?: string;
 };
 
 export function Field({
@@ -19,6 +20,7 @@ export function Field({
   type = "text",
   disabled = false,
   icon,
+  error,
 }: Props): JSX.Element {
   return (
     <label className="flex flex-col gap-1.5">
@@ -38,6 +40,11 @@ export function Field({
           </span>
         ) : null}
       </span>
+      {error ? (
+        <span role="alert" className="text-xs text-error">
+          {error}
+        </span>
+      ) : null}
     </label>
   );
 }

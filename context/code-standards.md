@@ -213,15 +213,17 @@ export async function discoverJobs(
 // Browser context — Client Components only
 import { insforge } from "@/lib/insforge-client";
 
-// Server context — Server Components, Route Handlers, Server Actions, Agent
-import { createInsforgeServer } from "@/lib/insforge-server";
-const insforge = await createInsforgeServer();
+// DB + storage go through .database / .storage on the client:
+await insforge.database.from("profiles").select("*").eq("id", user.id).maybeSingle();
+await insforge.storage.from("resumes").upload(`${user.id}/resume.pdf`, file);
 ```
 
-- Never use the browser client in server context
-- Never use the server client in browser context
-- Always await createInsforgeServer() — it reads cookies asynchronously
-- Always scope every query to the current user_id — never query without a user filter
+> **Reality (feature 06): user-scoped writes currently run CLIENT-SIDE.** Auth is client-session and the SDK exposes no server-readable token, so there is no working `createInsforgeServer()` yet and **no Server Actions for user data**. User-scoped reads/writes use the authenticated **browser** client, wrapped in a `lib/<feature>.ts` data module (e.g. `lib/profile.ts`) so components still contain no DB logic. `createInsforgeServer()` / Server Actions return when the **server-owned-cookie migration** lands (deferred — see `architecture.md` Decision checkpoint; first genuinely needed for Phase-3 agent API-route writes).
+
+- The DB API is **`insforge.database.from(...)`** — not `insforge.from(...)`.
+- Keep DB/storage logic out of components — put it in a `lib/` data module, imported by the client component.
+- Never use the browser client in a true server context (none today); never put a raw query in a component.
+- Always scope every query to the current `user_id` — never query without a user filter (RLS enforces it; the filter is correctness/clarity).
 
 ---
 
@@ -247,7 +249,7 @@ All PostHog events must use these exact event names. Never invent new event name
 | -------------------- | ------------------------------------------- | ------ | --------------------- | ------------------- |
 | `job_search_started` | Find Jobs button clicked                    | client | `lib/analytics.ts`    | jobTitle, location  |
 | `job_found`          | Each job discovered and saved (agent)       | server | `lib/posthog-server.ts` | source, matchScore |
-| `profile_completed`  | saveProfile Server Action, first complete   | server | `lib/posthog-server.ts` | —                  |
+| `profile_completed`  | Client save first reaches complete (feat 06)| client | `lib/analytics.ts`    | —                  |
 | `company_researched` | Research agent writes the dossier           | server | `lib/posthog-server.ts` | jobId, company     |
 
 `job_found` powers the Jobs Found Over Time and Match Score Distribution dashboard charts.
@@ -348,7 +350,8 @@ Approved dependencies for this project:
 - `pdf-parse` — Extract text from uploaded PDF
 - `zod` — Schema validation
 - `lucide-react` — Icons
+- `libphonenumber-js` — phone parsing/formatting + country/dial-code data (PhoneField)
 - `tailwindcss` — Styling
-- `shadcn/ui` components — UI primitives
+- `shadcn/ui` components — UI primitives (note: not actually installed — our own primitives live in `components/ui/`; see Shared UI Primitives)
 
 Do not install any other packages without updating this list first.

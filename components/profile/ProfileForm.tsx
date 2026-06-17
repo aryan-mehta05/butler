@@ -1,180 +1,201 @@
 "use client";
 
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { Plus } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { AuthSpinner } from "@/components/auth/AuthSpinner";
 import { CompletionIndicator } from "@/components/profile/CompletionIndicator";
 import { ConnectedAccounts } from "@/components/profile/ConnectedAccounts";
 import { ResumeUpload } from "@/components/profile/ResumeUpload";
 import { Field } from "@/components/profile/Field";
+import { PhoneField } from "@/components/profile/PhoneField";
 import { SelectField } from "@/components/profile/SelectField";
 import { TagInput } from "@/components/profile/TagInput";
-import { WorkExperienceItem } from "@/components/profile/WorkExperienceItem";
+import { WorkExperienceCard } from "@/components/profile/WorkExperienceCard";
+import { WorkExperienceModal } from "@/components/profile/WorkExperienceModal";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import type {
-  Education,
-  ProfileFormState,
-  SelectOption,
-  WorkExperience,
-} from "@/types";
+import { Combobox } from "@/components/ui/Combobox";
+import { MultiSelect } from "@/components/ui/MultiSelect";
+import { trackProfileCompleted } from "@/lib/analytics";
+import {
+  DEGREE_OPTIONS,
+  EXPERIENCE_OPTIONS,
+  INDUSTRIES,
+  REMOTE_OPTIONS,
+  WORK_AUTHORIZATION_OPTIONS,
+} from "@/lib/options";
+import {
+  MAX_ROLES,
+  computeCompletion,
+  emptyProfile,
+  loadProfile,
+  saveProfile,
+} from "@/lib/profile";
+import { US_UNIVERSITIES } from "@/lib/universities";
+import type { Education, ProfileFormState, WorkExperience } from "@/types";
 
-const WORK_AUTH_OPTIONS: SelectOption[] = [
-  { value: "citizen", label: "Citizen" },
-  { value: "permanent_resident", label: "Permanent Resident" },
-  { value: "visa_required", label: "Visa Required" },
-];
-
-const EXPERIENCE_OPTIONS: SelectOption[] = [
-  { value: "junior", label: "Junior" },
-  { value: "mid", label: "Mid" },
-  { value: "senior", label: "Senior" },
-  { value: "lead", label: "Lead" },
-];
-
-const REMOTE_OPTIONS: SelectOption[] = [
-  { value: "any", label: "Any" },
-  { value: "remote", label: "Remote" },
-  { value: "onsite", label: "Onsite" },
-  { value: "hybrid", label: "Hybrid" },
-];
-
-const DEGREE_OPTIONS: SelectOption[] = [
-  { value: "high_school", label: "High School" },
-  { value: "associate", label: "Associate" },
-  { value: "bachelor", label: "Bachelor's" },
-  { value: "master", label: "Master's" },
-  { value: "phd", label: "PhD" },
-  { value: "other", label: "Other" },
-];
-
-const MAX_ROLES = 3;
-
-// Mock profile shown while the form has no save/load logic (feature 06).
-// Filled where the design shows real values; left empty (placeholder) for the
-// fields the "needs attention" banner reports as missing.
-const INITIAL_STATE: ProfileFormState = {
-  fullName: "Faizan Ali",
-  email: "faizan@aimastery.pro",
-  phone: "",
-  location: "",
-  linkedinUrl: "https://linkedin.com/in/faizan",
-  portfolioUrl: "https://github.com/aimastery",
-  workAuthorization: "citizen",
-  currentTitle: "Frontend Engineer",
-  experienceLevel: "junior",
-  yearsExperience: "4",
-  skills: ["React", "TypeScript", "Next.js", "Tailwind CSS"],
-  industries: [],
-  workExperience: [
-    {
-      id: "role-1",
-      company: "Vercel",
-      title: "Frontend Engineer",
-      startDate: "January 2022",
-      endDate: "",
-      current: true,
-      responsibilities:
-        "Built Next.js features and optimized web state. Led a team of 3 developers.",
-    },
-  ],
-  education: {
-    degree: "high_school",
-    field: "Computer Science",
-    institution: "",
-    graduationYear: "",
-  },
-  jobTitlesSeeking: "Frontend Engineer, React Developer",
-  remotePreference: "any",
-  salaryExpectation: "",
-  preferredLocations: "",
-};
-
-function emptyRole(): WorkExperience {
-  return {
-    id: crypto.randomUUID(),
-    company: "",
-    title: "",
-    startDate: "",
-    endDate: "",
-    current: false,
-    responsibilities: "",
-  };
+function isEducationComplete(education: Education): boolean {
+  return Boolean(
+    education.degree &&
+      education.field.trim() &&
+      education.institution.trim() &&
+      education.graduationYear.trim(),
+  );
 }
 
 export function ProfileForm(): JSX.Element {
-  const [form, setForm] = useState<ProfileFormState>(INITIAL_STATE);
+  const { user } = useAuth();
+
+  const [form, setForm] = useState<ProfileFormState>(() => emptyProfile(""));
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<boolean>(false);
+  const [showErrors, setShowErrors] = useState<boolean>(false);
+  const [stagedResume, setStagedResume] = useState<File | null>(null);
+  const [existingResumeUrl, setExistingResumeUrl] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState<boolean>(false);
+  const [editingRole, setEditingRole] = useState<WorkExperience | null>(null);
+  const completedFired = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+
+    loadProfile(user.id, user.email ?? "").then((result) => {
+      if (!active) return;
+      const next = result.form ?? emptyProfile(user.email ?? "");
+      setForm(next);
+      setExistingResumeUrl(result.resumePdfUrl);
+      completedFired.current = computeCompletion(next).isComplete;
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const set = <K extends keyof ProfileFormState>(
     key: K,
     value: ProfileFormState[K],
   ): void => setForm((prev) => ({ ...prev, [key]: value }));
 
-  const addTag = (key: "skills" | "industries", tag: string): void =>
+  const addSkill = (tag: string): void =>
     setForm((prev) =>
-      prev[key].includes(tag)
+      prev.skills.includes(tag)
         ? prev
-        : { ...prev, [key]: [...prev[key], tag] },
+        : { ...prev, skills: [...prev.skills, tag] },
     );
 
-  const removeTag = (key: "skills" | "industries", tag: string): void =>
+  const removeSkill = (tag: string): void =>
     setForm((prev) => ({
       ...prev,
-      [key]: prev[key].filter((item) => item !== tag),
+      skills: prev.skills.filter((item) => item !== tag),
     }));
 
   const setEducation = (partial: Partial<Education>): void =>
     setForm((prev) => ({ ...prev, education: { ...prev.education, ...partial } }));
 
-  const addRole = (): void =>
-    setForm((prev) =>
-      prev.workExperience.length >= MAX_ROLES
-        ? prev
-        : { ...prev, workExperience: [...prev.workExperience, emptyRole()] },
+  const upsertRole = (role: WorkExperience): void => {
+    setForm((prev) => {
+      const exists = prev.workExperience.some((r) => r.id === role.id);
+      if (exists) {
+        return {
+          ...prev,
+          workExperience: prev.workExperience.map((r) =>
+            r.id === role.id ? role : r,
+          ),
+        };
+      }
+      if (prev.workExperience.length >= MAX_ROLES) return prev;
+      return { ...prev, workExperience: [...prev.workExperience, role] };
+    });
+    setModalOpen(false);
+  };
+
+  const deleteRole = async (id: string): Promise<void> => {
+    if (!user) return;
+    const next: ProfileFormState = {
+      ...form,
+      workExperience: form.workExperience.filter((role) => role.id !== id),
+    };
+    setForm(next);
+    setSaving(true);
+    setSaveError(null);
+    setSaved(false);
+    const result = await saveProfile(user.id, next, { existingResumeUrl });
+    if (result.success) {
+      setExistingResumeUrl(result.resumePdfUrl);
+      setSaved(true);
+    } else {
+      setSaveError(result.error);
+    }
+    setSaving(false);
+  };
+
+  const handleSave = async (): Promise<void> => {
+    if (!user) return;
+    setShowErrors(true);
+    setSaving(true);
+    setSaveError(null);
+    setSaved(false);
+
+    const result = await saveProfile(user.id, form, {
+      resumeFile: stagedResume,
+      existingResumeUrl,
+    });
+
+    if (result.success) {
+      setExistingResumeUrl(result.resumePdfUrl);
+      setStagedResume(null);
+      setSaved(true);
+      if (result.completion.isComplete && !completedFired.current) {
+        completedFired.current = true;
+        trackProfileCompleted();
+      }
+    } else {
+      setSaveError(result.error);
+    }
+    setSaving(false);
+  };
+
+  const { percent, missing } = computeCompletion(form);
+
+  const errors = {
+    fullName: showErrors && !form.fullName.trim() ? "Full name is required." : undefined,
+    phone: showErrors && !form.phone.trim() ? "Phone number is required." : undefined,
+    location: showErrors && !form.location.trim() ? "Location is required." : undefined,
+    linkedinUrl:
+      showErrors && !form.linkedinUrl.trim() ? "LinkedIn URL is required." : undefined,
+    currentTitle:
+      showErrors && !form.currentTitle.trim() ? "Job title is required." : undefined,
+    skills: showErrors && form.skills.length === 0 ? "Add at least one skill." : undefined,
+    workExperience:
+      showErrors &&
+      !form.workExperience.some((r) => r.company.trim() && r.title.trim())
+        ? "Add at least one role with a company and job title."
+        : undefined,
+    education:
+      showErrors && !isEducationComplete(form.education)
+        ? "Add your degree, field of study, institution, and graduation year."
+        : undefined,
+  };
+
+  const resumeLabel = stagedResume
+    ? stagedResume.name
+    : existingResumeUrl
+      ? "Current resume uploaded (PDF)"
+      : null;
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center">
+        <AuthSpinner label="Loading your profile…" />
+      </div>
     );
-
-  const updateRole = (id: string, next: WorkExperience): void =>
-    setForm((prev) => ({
-      ...prev,
-      workExperience: prev.workExperience.map((role) =>
-        role.id === id ? next : role,
-      ),
-    }));
-
-  const removeRole = (id: string): void =>
-    setForm((prev) => ({
-      ...prev,
-      workExperience: prev.workExperience.filter((role) => role.id !== id),
-    }));
-
-  const educationComplete = Boolean(
-    form.education.degree &&
-      form.education.field.trim() &&
-      form.education.institution.trim() &&
-      form.education.graduationYear.trim(),
-  );
-
-  const tracked: { label: string; done: boolean }[] = [
-    { label: "Full Name", done: Boolean(form.fullName.trim()) },
-    { label: "Email", done: Boolean(form.email.trim()) },
-    { label: "Phone", done: Boolean(form.phone.trim()) },
-    { label: "Location", done: Boolean(form.location.trim()) },
-    { label: "LinkedIn", done: Boolean(form.linkedinUrl.trim()) },
-    { label: "Job Title", done: Boolean(form.currentTitle.trim()) },
-    { label: "Experience Level", done: Boolean(form.experienceLevel.trim()) },
-    { label: "Skills", done: form.skills.length > 0 },
-    {
-      label: "Work Experience",
-      done: form.workExperience.some(
-        (role) => role.company.trim() && role.title.trim(),
-      ),
-    },
-    { label: "Education", done: educationComplete },
-  ];
-
-  const percent = Math.round(
-    (tracked.filter((item) => item.done).length / tracked.length) * 100,
-  );
-  const missing = tracked.filter((item) => !item.done).map((item) => item.label);
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -184,7 +205,13 @@ export function ProfileForm(): JSX.Element {
 
       <ConnectedAccounts />
 
-      <ResumeUpload />
+      <ResumeUpload
+        onFileSelected={(file) => {
+          setStagedResume(file);
+          setSaved(false);
+        }}
+        selectedFileName={resumeLabel}
+      />
 
       <Card>
         <div className="flex flex-col gap-1">
@@ -208,6 +235,7 @@ export function ProfileForm(): JSX.Element {
                 value={form.fullName}
                 onChange={(value) => set("fullName", value)}
                 placeholder="Your full name"
+                error={errors.fullName}
               />
               <Field
                 label="Email"
@@ -216,23 +244,25 @@ export function ProfileForm(): JSX.Element {
                 onChange={(value) => set("email", value)}
                 disabled
               />
-              <Field
+              <PhoneField
                 label="Phone Number"
                 value={form.phone}
                 onChange={(value) => set("phone", value)}
-                placeholder="+1 (555) 000-0000"
+                error={errors.phone}
               />
               <Field
                 label="Location"
                 value={form.location}
                 onChange={(value) => set("location", value)}
                 placeholder="City, Country"
+                error={errors.location}
               />
               <Field
                 label="LinkedIn URL"
                 value={form.linkedinUrl}
                 onChange={(value) => set("linkedinUrl", value)}
-                placeholder="https://linkedin.com/in/username"
+                placeholder="https://www.linkedin.com/in/username"
+                error={errors.linkedinUrl}
               />
               <Field
                 label="Portfolio / GitHub"
@@ -244,7 +274,7 @@ export function ProfileForm(): JSX.Element {
                 label="Work Authorization"
                 value={form.workAuthorization}
                 onChange={(value) => set("workAuthorization", value)}
-                options={WORK_AUTH_OPTIONS}
+                options={WORK_AUTHORIZATION_OPTIONS}
               />
             </div>
           </div>
@@ -258,6 +288,7 @@ export function ProfileForm(): JSX.Element {
               value={form.currentTitle}
               onChange={(value) => set("currentTitle", value)}
               placeholder="E.g. Frontend Engineer"
+              error={errors.currentTitle}
             />
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <SelectField
@@ -277,16 +308,17 @@ export function ProfileForm(): JSX.Element {
             <TagInput
               label="Skills"
               tags={form.skills}
-              onAdd={(tag) => addTag("skills", tag)}
-              onRemove={(tag) => removeTag("skills", tag)}
+              onAdd={addSkill}
+              onRemove={removeSkill}
               placeholder="Add a skill"
+              error={errors.skills}
             />
-            <TagInput
+            <MultiSelect
               label="Industries Worked In (Optional)"
-              tags={form.industries}
-              onAdd={(tag) => addTag("industries", tag)}
-              onRemove={(tag) => removeTag("industries", tag)}
-              placeholder="E.g. FinTech, Healthcare"
+              options={INDUSTRIES}
+              selected={form.industries}
+              onChange={(next) => set("industries", next)}
+              placeholder="Select an industry"
             />
           </div>
 
@@ -299,22 +331,41 @@ export function ProfileForm(): JSX.Element {
                 <Button
                   variant="link"
                   type="button"
-                  onClick={addRole}
+                  onClick={() => {
+                    setEditingRole(null);
+                    setModalOpen(true);
+                  }}
                   icon={<Plus className="h-4 w-4" aria-hidden="true" />}
                 >
                   Add role
                 </Button>
               ) : null}
             </div>
-            {form.workExperience.map((role) => (
-              <WorkExperienceItem
-                key={role.id}
-                value={role}
-                onChange={(next) => updateRole(role.id, next)}
-                onRemove={() => removeRole(role.id)}
-                canRemove={form.workExperience.length > 1}
-              />
-            ))}
+            {form.workExperience.length === 0 ? (
+              <p className="text-sm text-text-muted">
+                No roles added yet. Use “Add role” to add up to {MAX_ROLES}.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {form.workExperience.map((role) => (
+                  <WorkExperienceCard
+                    key={role.id}
+                    role={role}
+                    deleting={saving}
+                    onEdit={() => {
+                      setEditingRole(role);
+                      setModalOpen(true);
+                    }}
+                    onDelete={() => void deleteRole(role.id)}
+                  />
+                ))}
+              </div>
+            )}
+            {errors.workExperience ? (
+              <p role="alert" className="text-xs text-error">
+                {errors.workExperience}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-4 py-8">
@@ -334,11 +385,14 @@ export function ProfileForm(): JSX.Element {
                 onChange={(value) => setEducation({ field: value })}
                 placeholder="E.g. Computer Science"
               />
-              <Field
+              <Combobox
                 label="Institution Name"
                 value={form.education.institution}
                 onChange={(value) => setEducation({ institution: value })}
-                placeholder="E.g. State University"
+                options={US_UNIVERSITIES}
+                placeholder="Search universities…"
+                allowOther
+                otherHelperText="For a university outside the U.S., enter it manually."
               />
               <Field
                 label="Graduation Year"
@@ -347,6 +401,11 @@ export function ProfileForm(): JSX.Element {
                 placeholder="YYYY"
               />
             </div>
+            {errors.education ? (
+              <p role="alert" className="text-xs text-error">
+                {errors.education}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-4 pt-8">
@@ -383,9 +442,35 @@ export function ProfileForm(): JSX.Element {
         </div>
       </Card>
 
-      <Button variant="primary" size="block" fullWidth type="button">
-        Save Profile
-      </Button>
+      <div className="flex flex-col gap-2">
+        <Button
+          variant="primary"
+          size="block"
+          fullWidth
+          type="button"
+          onClick={handleSave}
+          disabled={saving}
+        >
+          {saving ? "Saving…" : "Save Profile"}
+        </Button>
+        {saveError ? (
+          <p role="alert" className="text-center text-sm text-error">
+            {saveError}
+          </p>
+        ) : saved ? (
+          <p role="status" className="text-center text-sm text-success">
+            Profile saved.
+          </p>
+        ) : null}
+      </div>
+
+      {modalOpen ? (
+        <WorkExperienceModal
+          initial={editingRole}
+          onClose={() => setModalOpen(false)}
+          onSave={upsertRole}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,40 +1,22 @@
 import type { JSX } from "react";
-import { Calendar, X } from "lucide-react";
 import { Field } from "@/components/profile/Field";
+import { MonthYearPicker } from "@/components/profile/MonthYearPicker";
 import { inputClass, labelClass } from "@/components/ui/styles";
 import type { WorkExperience } from "@/types";
 
 type Props = {
   value: WorkExperience;
   onChange: (next: WorkExperience) => void;
-  onRemove: () => void;
-  canRemove: boolean;
 };
 
-const calendarIcon = <Calendar className="h-4 w-4" aria-hidden="true" />;
-
-export function WorkExperienceItem({
-  value,
-  onChange,
-  onRemove,
-  canRemove,
-}: Props): JSX.Element {
+// Controlled form for a single role. Rendered inside the work-experience modal;
+// the modal owns the Cancel/Save footer and the draft lifecycle.
+export function WorkExperienceItem({ value, onChange }: Props): JSX.Element {
   const patch = (partial: Partial<WorkExperience>): void =>
     onChange({ ...value, ...partial });
 
   return (
-    <div className="relative flex flex-col gap-4 rounded-lg border border-border p-4">
-      {canRemove ? (
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label="Remove role"
-          className="absolute right-3 top-3 text-text-muted transition-colors hover:text-error"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      ) : null}
-
+    <div className="flex flex-col gap-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field
           label="Company Name"
@@ -51,12 +33,10 @@ export function WorkExperienceItem({
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field
+        <MonthYearPicker
           label="Start Date"
           value={value.startDate}
           onChange={(next) => patch({ startDate: next })}
-          placeholder="E.g. January 2022"
-          icon={calendarIcon}
         />
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -76,15 +56,18 @@ export function WorkExperienceItem({
               Currently working here
             </label>
           </div>
-          <input
-            type="text"
-            value={value.current ? "" : value.endDate}
-            onChange={(event) => patch({ endDate: event.target.value })}
-            placeholder={value.current ? "Present" : "E.g. March 2024"}
-            disabled={value.current}
-            aria-label="End Date"
-            className={inputClass}
-          />
+          {value.current ? (
+            <div className="w-full rounded-md border border-border bg-surface-secondary px-3 py-2 text-sm text-text-muted">
+              Present
+            </div>
+          ) : (
+            <MonthYearPicker
+              label=""
+              value={value.endDate}
+              onChange={(next) => patch({ endDate: next })}
+              placeholder="Select month"
+            />
+          )}
         </div>
       </div>
 

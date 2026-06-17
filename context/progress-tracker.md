@@ -7,8 +7,8 @@ Update this file after every completed feature. Any AI agent reading this should
 ## Current Status
 
 **Phase:** Phase 2 — Profile Page
-**Last completed:** 05 Profile Page — Full UI (complete profile page built with mock data, no save logic; `/profile` builds + prerenders, tsc + eslint clean)
-**Next:** 06 Profile Save Logic (Phase 2) — wire `ProfileForm` to a `saveProfile` Server Action, create `lib/insforge-server.ts`, upload resume to the private `resumes` bucket, compute/persist `is_complete` + completion, pre-fill on return visits
+**Last completed:** 06 Profile Save Logic (profile persists to InsForge + resume upload + prefill on return, all client-side; `is_complete`/`completion_percent`/`missing_fields` saved; `profile_completed` fires client-side; tsc + eslint + build clean)
+**Next:** 07 AI Profile Extraction from Resume (Phase 2) — "Extract from Resume" button → `pdf-parse` + GPT-4o auto-fills the form fields for review before save
 
 > ✅ **OAuth unblocked (2026-06-10):** `http://localhost:3000/auth/callback` is now in **InsForge dashboard → Auth → allowed redirect URLs**, and the admin `NEXT_PUBLIC_INSFORGE_API_KEY` was removed from `.env.local` (only the URL + anon key remain). The OAuth round-trip can now be tested locally. (Add the production callback URL when deploying.)
 
@@ -26,7 +26,7 @@ Update this file after every completed feature. Any AI agent reading this should
 ### Phase 2 — Profile Page
 
 - [x] 05 Profile Page — Full UI
-- [ ] 06 Profile Save Logic
+- [x] 06 Profile Save Logic
 - [ ] 07 AI Profile Extraction from Resume
 - [ ] 08 Resume PDF Generation from Profile
 
@@ -93,6 +93,34 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ---
 
+- **Profile save (feature 06) — client-side, not a Server Action.** Planned as a server-owned-cookie migration + `saveProfile` Server Action, but **reversed during implementation** after reading the installed `@insforge/sdk@1.4.0` source. The migration is not viable for our browser OAuth (PKCE) flow:
+  - The browser client **auto-exchanges** `insforge_code` in its constructor (`index.mjs:895`, unconditional, no disable flag) — single-use, so our callback can't forward the code to a server route.
+  - The browser exchange posts to InsForge with `credentials:"include"`, so the **refresh token is set as an httpOnly cookie on InsForge's domain, never ours** — `proxy.ts`/server client can't read it.
+  - `insforge.auth` exposes **no public token accessor** (`getAccessToken`/`getSession` are on the private `TokenManager`); `getCurrentUser()` returns only `{ user }`. So the client can't hand a token to the server either.
+  - **Conclusion:** server-side user-scoped writes aren't cleanly achievable under client-session OAuth without a deeper solution we can't verify statically. The full server-cookie migration stays **deferred** (the SDK *does* ship `@insforge/sdk/ssr` with `createServerClient/createBrowserClient/createRefreshAuthRouter/updateSession/setAuthCookies`, so it's revisitable as a live-verified spike — needed when Phase-3 agent API routes require server-side writes).
+  - **What we built instead:** all profile reads/writes run on the **authenticated browser client** via a new client data module **`lib/profile.ts`** (`loadProfile`, `saveProfile`, `computeCompletion`, `emptyProfile`, `emptyRole`, `toRow`/`fromRow`). DB logic lives in `lib/` (not the component), keeping the boundary. No `actions/profile.ts`, no `lib/insforge-server.ts`, no `proxy.ts`.
+- **Other feature-06 facts:**
+  - **DB API is `insforge.database.from(...)`** (confirmed in the installed SDK) — the old `library-docs.md` `insforge.from(...)` was wrong; corrected.
+  - **Storage `upload(path, file)` has NO `upsert` option** and auto-renames on key conflict. To overwrite the resume at the fixed `resumes/{user_id}/resume.pdf` we **`remove()` then `upload()`**. (The build-plan/library-docs `upsert:true` was wrong for this SDK; corrected.) Profile row uses `.upsert(row, { onConflict: "id" })` (lazy create keyed on `id = auth user id`).
+  - **`profile_completed` fires client-side** (`trackProfileCompleted()` in `lib/analytics.ts`), once, when a save first reaches the complete state (`completedFired` ref seeded from the loaded profile). Moved to the **client** column of the events table. The unused `trackProfileCompleted(userId)` server stub in `lib/posthog-server.ts` is left in place but is dead.
+  - **Type coercion done in `toRow`:** `years_experience`→int (`null` if NaN), `skills`/`industries`→`text[]`, `job_titles_seeking`/`preferred_locations`→`text[]` (comma-split, trimmed), `work_experience`/`education`→jsonb. `fromRow` reverses it (arrays joined back to comma strings for the single-line inputs).
+  - **Schema:** added `completion_percent integer DEFAULT 0` + `missing_fields text[] DEFAULT '{}'` to `profiles` (verified live). Persisted on every save alongside `is_complete`.
+  - **Prefill is client-side** (`ProfileForm` loads on mount via `loadProfile`, shows a spinner while loading) — server-side prefill isn't possible without a server-readable session. Email is read-only from `useAuth().user.email`. `INITIAL_STATE` mock removed.
+  - **Resume File lifted** from `ResumeUpload` into `ProfileForm` (props `onFileSelected`/`selectedFileName`); PDF + 5MB validated in `ResumeUpload` with an inline error. Uploaded on Save.
+
+- **Profile UX enhancements (feature 06b, 2026-06-17)** — user-requested polish after manually verifying 06. New dependency **`libphonenumber-js`** (only new dep; in approved list). New shared primitives in `components/ui/`: `Modal` (native `<dialog>`, top layer — avoids the forbidden `position:fixed`), `Combobox` (searchable single-select + "Other"), `MultiSelect` (searchable → chips); shared hook `lib/useClickOutside.ts`. New profile components: `PhoneField`, `MonthYearPicker`, `WorkExperienceCard`, `WorkExperienceModal`. New data: `lib/options.ts` (US work-auth + industries + the moved experience/remote/degree lists) and `lib/universities.ts` (~180 US universities). Decisions:
+  - **Phone** stores canonical **E.164**; country dropdown (emoji flags + dial codes from libphonenumber + `Intl.DisplayNames`) + `AsYouType` formatting. Flags render as letters on non-emoji-flag platforms (e.g. Windows) — accepted.
+  - **Dates** use a themed **month+year** picker (resume-standard, value `"January 2022"`) — not a full day picker, not native HTML.
+  - **Work Experience → cards + modal.** "+ Add role" / edit open `WorkExperienceModal` (blank / pre-populated); cards show title·company + date range with edit/delete. **Delete persists immediately** (calls `saveProfile`); add/edit persist on Save Profile. New users start with **0 roles** (`emptyProfile.workExperience = []`).
+  - **Dropdown datasets:** Work Authorization → US statuses (US Citizen, Green Card, H-1B, F-1 OPT/STEM OPT/CPT, J-1, L-1, TN, O-1, Require Sponsorship, Other). Industries → `MultiSelect` from a fixed list (was free-text TagInput). Institution → `Combobox` over ~180 US universities + **Other** (free-text, helper for non-US). **Note:** changing work-auth values means any pre-06b saved `work_authorization` value won't match a new option — acceptable (dev).
+  - **Validation (#6):** `error?: string` added to Field/SelectField/TagInput/Combobox/PhoneField. On first Save click (`showErrors`), required fields show inline red errors (+ section notes for work experience / education); the completion card lists the missing fields. Save still proceeds (partial profiles allowed).
+  - **Completion card (#7):** shown until 100%, **5-tier color-coded** (dark-red <40 / red <60 / amber <80 / light-green <90 / green) with the whole card tinted (`bg-<tier>/10 border-<tier>/30`) and ring/%/icon/pills in the tier color. Added one token `--color-error-dark` (globals.css + ui-tokens.md). **This color scheme is an explicit user request and intentionally overrides the error-red mockup for this card** — consistent with the design source-of-truth rule's "unless the user explicitly says otherwise" clause (see memory `design-source-of-truth`).
+  - Verified: `tsc`, `eslint`, `next build` all clean. Live behavior (pickers, phone formatting, modal, delete-persist, validation) to be eyeballed by the user in a logged-in session.
+
+> **Phase-3 reminder — server-cookie migration:** still the right answer for server-side agent writes (features 10/13) and is tracked for a viability spike then. See `architecture.md` Decision checkpoint, memory `auth-server-cookie-migration`, and `memory.md`.
+
+---
+
 ## Notes
 
 _Add notes here as the build progresses — workarounds, patterns, anything that differs from the context files._
@@ -129,8 +157,8 @@ Accepted as fine for the mock-UI scope of feature 05; each has a clear home in a
 
 - **Resume upload keyboard a11y → feature 06.** "Select Resume" is a `<label>` over a `display:none` file input and the dropzone has no click/keyboard handler, so keyboard-only users can't trigger upload. Fix when upload goes live (focusable trigger / make the dropzone a button).
 - **Resume file validation + user feedback → feature 06.** The "PDF only, max 5MB" copy isn't enforced; non-PDF/oversize files are silently ignored with no message. Add real validation + a human-readable error on save/upload.
-- **Form-state → schema type coercion → feature 06 (correctness, easy to miss).** All `ProfileFormState` fields are **strings/string-arrays** for the UI. On save they must be coerced to the DB types: `years_experience` → integer, `skills`/`industries`/`job_titles_seeking`/`preferred_locations` → `text[]`, `work_experience`/`education` → jsonb. Don't write strings into the integer column.
-- **Mock identity prefill → feature 06.** `INITIAL_STATE` in `ProfileForm` hardcodes "Faizan Ali" etc. Replace with real profile data on load; pre-fill the non-editable Email from `user.email` (ties into the feature-02 deferred item above).
+- ~~**Form-state → schema type coercion → feature 06.**~~ ✅ **Done (06):** `toRow` in `lib/profile.ts` coerces `years_experience`→int, arrays→`text[]` (comma-split for the single-line fields), `work_experience`/`education`→jsonb.
+- ~~**Mock identity prefill → feature 06.**~~ ✅ **Done (06):** `INITIAL_STATE` removed; `ProfileForm` loads the real row on mount; Email is read-only from `useAuth().user.email` (also closes the feature-02 "use `user` in Phase 2" deferred item).
 - **Inert buttons get wired later** — Save Profile + Generate Resume → features 06/08; Connect LinkedIn → Phase 6. Intentional placeholders for now.
 - **No natural home — UI polish backlog (NOT tied to any feature):**
   - **Save Profile placement** — mockup shows it inside the Profile Information card; impl has it as a full-width button below. Cosmetic.
@@ -139,3 +167,16 @@ Accepted as fine for the mock-UI scope of feature 05; each has a clear home in a
 ### Design source-of-truth rule (confirmed 2026-06-11)
 
 The **mockups in `context/designs/` are the canonical source of truth for visuals**. Colors/shades shown in ad-hoc screenshots pasted into a prompt are **not** authoritative — ignore them and keep the mockup/token colors **unless the user explicitly says to use a screenshot's colors**. (Origin: the needs-attention banner is intentionally error-red per the mockups; a later screenshot showed orange/purple, which we deliberately did not adopt.)
+
+### Future planning captured (2026-06-17)
+
+User reviewed 06b (green) and flagged future work — recorded in `build-plan.md` + `project-overview.md`:
+- **Feature 07** clarified: extraction must offer an **overwrite-vs-keep** choice and must also fill an **empty** profile on first upload (currently 06 only stores the file).
+- **Generate Resume** (feature 08) and **Connect LinkedIn** (Phase 6) inert — expected.
+- **New Phase 7 — Multi-Source Job Integrations** (Greenhouse, Workday, Glassdoor, JobRight; LinkedIn jobs already in Phase 6): one connector per source normalizing into the existing `jobs` pipeline. Placed after the Adzuna vertical slice + LinkedIn. **Feasibility-first** per source (official API → partner → Browserbase/Stagehand account access; never abusive scraping) — Glassdoor/Workday/JobRight need an access spike first.
+- **New Phase 8 — Profile Overview Page** (final): `/profile` → themed read/overview (avatar, sectioned info + per-section completeness flags, LinkedIn/GitHub/Portfolio buttons, LinkedIn connected status, resume status); form moves to `/profile/edit`. Needs an `avatar_url` column + photo upload; possibly a separate `website_url` if portfolio ≠ GitHub.
+- These are **planning only** — placement is my recommendation per the user's delegation; refine when each phase starts.
+
+### Refactor backlog (auto-capture during future UI work)
+
+- **Extract `components/ui/Popover.tsx`.** The popover shell + search header + outside-click wiring is copy-pasted across `Combobox`, `MultiSelect`, `PhoneField`, `MonthYearPicker` (consistent today, not drift). When a 5th popover is built — or one of these is next substantially edited — auto-extract a shared, adaptable `Popover` primitive and refactor the four onto it. Exact shell classes + directive are recorded in `ui-registry.md` (Shared primitives → "Popover shell").

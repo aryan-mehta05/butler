@@ -322,6 +322,8 @@ Before building auth, or any feature that gates routes / reads the session on th
 - **No** → keep the current **client-session** model: `createClient` browser client, OAuth via `signInWithOAuth`, route protection via the client-side `AuthGuard`. No `proxy.ts`.
 - **Yes** (e.g. true SSR-gated routes, server data fetching without threading the access token, or adding email/password sign-in) → migrate to **server-owned cookies** using the steps below.
 
+> **Feature-06 outcome (evaluated + deferred).** Feature 06 needed user-scoped writes and the migration was attempted, then **reversed after reading the installed `@insforge/sdk@1.4.0` source**: for our **browser OAuth (PKCE)** flow the migration can't cleanly capture a session on our domain — the browser client **auto-exchanges** `insforge_code` in its constructor (unconditional, single-use), the exchange leaves the **refresh token as an httpOnly cookie on InsForge's domain** (never ours), and `insforge.auth` exposes **no public token accessor**. So there's no verifiable way (without a deeper, live-tested solution) to hand a token/cookie to our server for OAuth users. **Decision: keep client-session; do user-scoped reads/writes on the authenticated browser client** (via `lib/<feature>.ts` data modules, e.g. `lib/profile.ts`). The migration remains the right answer for **Phase-3 agent API-route writes** (genuinely server-side) and is revisitable as a dedicated spike — the SDK *does* ship `@insforge/sdk/ssr` (`createServerClient`/`createBrowserClient`/`createRefreshAuthRouter`/`updateSession`/`setAuthCookies`); the open problem is purely the OAuth→our-domain handoff.
+
 ### Migrating to server-owned cookies (future, only if the checkpoint says yes)
 
 Uses `@insforge/sdk/ssr`:

@@ -11,6 +11,7 @@ type Props = {
   onAdd: (tag: string) => void;
   onRemove: (tag: string) => void;
   placeholder?: string;
+  error?: string;
 };
 
 export function TagInput({
@@ -19,6 +20,7 @@ export function TagInput({
   onAdd,
   onRemove,
   placeholder,
+  error,
 }: Props): JSX.Element {
   const [draft, setDraft] = useState<string>("");
 
@@ -51,6 +53,11 @@ export function TagInput({
           Add
         </Button>
       </div>
+      {error ? (
+        <span role="alert" className="text-xs text-error">
+          {error}
+        </span>
+      ) : null}
       {tags.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {tags.map((tag) => (

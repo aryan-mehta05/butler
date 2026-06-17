@@ -43,9 +43,17 @@ export function trackHomepageSectionViewed(section: string): void {
 }
 
 // Product event — fired on the Find Jobs button click (a client interaction).
-// The other product events (job_found, profile_completed, company_researched)
-// fire from server-side code — see lib/posthog-server.ts. Stub: the Find Jobs
-// feature is built in Phase 3.
+// The remaining product events (job_found, company_researched) fire from
+// server-side code — see lib/posthog-server.ts. Stub: the Find Jobs feature is
+// built in Phase 3.
 export function trackJobSearchStarted(jobTitle: string, location: string): void {
   posthog.capture("job_search_started", { jobTitle, location });
+}
+
+// Product event — fired client-side after a profile save first reaches the
+// complete state (feature 06). The save runs on the authenticated browser
+// client (client-session model), so this is a client event; posthog.identify()
+// in AuthProvider already attaches the userId.
+export function trackProfileCompleted(): void {
+  posthog.capture("profile_completed");
 }

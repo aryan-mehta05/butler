@@ -124,18 +124,20 @@ Extract from Resume button — GPT-4o reads uploaded PDF and auto-fills profile 
 
 **UI:**
 
-- Extract from Resume button appears after resume is uploaded
+- Extract from Resume button appears after a resume is selected/uploaded (this is the currently-missing piece: feature 06 only stores the file, it does not offer extraction yet)
 - Loading state while processing
-- Form fields populate automatically after extraction
-- User reviews and edits if needed before saving
+- **Overwrite vs keep choice:** if the form already has values, prompt before replacing — e.g. "Overwrite profile fields with details from this resume?" (confirm) so the user controls it. On a first/empty profile, populate directly (no destructive overwrite to worry about).
+- Form fields populate automatically after extraction; user reviews/edits, then saves manually
+- Applies on first upload too — uploading a resume should be able to fill an empty profile
 
 **Logic:**
 
 - pdf-parse extracts raw text from uploaded PDF buffer
 - If extracted text is empty or too short — return error: "Could not extract text from this PDF. Please try a different file."
-- GPT-4o reads extracted text and returns structured JSON matching all profile field names
-- Form fields populated with extracted data
+- GPT-4o reads extracted text and returns structured JSON matching all profile field names (the `ProfileFormState` shape)
+- Form fields populated with extracted data (overwrite-confirmed when fields are non-empty)
 - User saves manually after reviewing
+- Note: the resume PDF is uploaded client-side (client-session); extraction needs the PDF text server-side (route/edge function) since `pdf-parse` is server-only
 
 ---
 
@@ -486,14 +488,71 @@ Use the connected account to help apply across job types.
 
 ---
 
+## Phase 7 — Multi-Source Job Integrations (Future)
+
+**Why here:** sequence this *after* the core vertical slice works end to end with Adzuna (Phases 1–5) and after the LinkedIn account flow (Phase 6). Each new source is just another connector feeding the existing pipeline — discover → normalize to the `jobs` schema → the same GPT-4o scoring → Find Jobs list / Job Details — so the product doesn't change shape, it just gains inputs. Kept as **one phase** with a feature per source; if the gated sources prove heavy it can split into "7a: framework + open APIs" and "7b: gated/account sources."
+
+> **Feasibility-first rule (per source):** before building a connector, spike a viable, ToS-compliant access path. Prefer **official API → partner API → authenticated-account access via the existing Browserbase + Stagehand browser infra** (reuse the company-research session pattern). Never abusive scraping. Several of these have restricted/partner-only or deprecated public APIs — validate access in the spike before committing the feature.
+
+### 21 Job Source Framework
+
+- A common connector interface (in `agent/` / `lib/`): each provider implements `search(criteria) → RawJob[]` + a `normalize(raw) → jobs-row` mapper into the existing `jobs` schema. Find Jobs fans out to the enabled sources, dedupes, scores once.
+- Extend the `jobs.source` CHECK to allow the new values (migration via `run-raw-sql`). Keep `source` populated per result for the source badge.
+
+### 22 Greenhouse (open API — do first)
+
+- Greenhouse public Job Board API (per-company boards). Read + normalize + score. Lowest-friction source — good first connector after the framework.
+
+### 23 Workday
+
+- Per-tenant Workday job APIs (each employer has its own tenant/host). Needs per-company configuration; more involved than a single global API.
+
+### 24 Glassdoor
+
+- ⚠️ Glassdoor's public job API is largely deprecated / partner-gated. Spike access first; likely falls back to the **Browserbase + Stagehand** browser path (reuse company-research infra) if no compliant API is available.
+
+### 25 JobRight
+
+- Aggregator. Validate API availability + terms in the spike before building.
+
+(LinkedIn jobs import is already **feature 19** in Phase 6.)
+
+---
+
+## Phase 8 — Profile Overview Page (Future — final)
+
+**Why last:** this is a presentation/"profile home" layer that surfaces *everything* — saved profile data, resume, attached links, and LinkedIn connected status (Phase 6) — so it benefits from all prior features being in place. Pure UX; no new pipeline.
+
+### 26 Profile Overview Page
+
+**UI:**
+
+- `/profile` becomes a **read/overview** page (social-profile style, themed to the site); the current form moves to **`/profile/edit`**, reached via an **Edit** button (and per-section edit affordances).
+- Profile photo/avatar; name · current title · location.
+- Each profile section rendered read-only with a **per-section completeness flag** (a clear "needs attention" marker on sections with missing required fields) + a quick link to edit that section.
+- Attached-profile **buttons**: LinkedIn, GitHub, Portfolio (themed). **LinkedIn connected status** badge (from Phase 6).
+- Resume: present/uploaded status + view/download (authenticated `download()`).
+
+**Schema/notes:**
+
+- New **profile photo** → add `avatar_url` column + photo upload to InsForge Storage (non-breaking `ALTER TABLE ADD COLUMN`).
+- Portfolio: `portfolio_url` already exists. If a distinct "personal portfolio" *separate from* GitHub is wanted, add one field then (e.g. `website_url`) — decide during this feature.
+- Routing change (`/profile` → overview, `/profile/edit` → form) touches the navbar Profile link + post-login redirect expectations — account for it.
+
+---
+
 ## Feature Count
 
-| Phase                        | Features |
-| ---------------------------- | -------- |
-| Phase 1 — Foundation         | 4        |
-| Phase 2 — Profile            | 4        |
-| Phase 3 — Find Jobs          | 3        |
-| Phase 4 — Job Details        | 2        |
-| Phase 5 — Dashboard          | 4        |
-| Phase 6 — LinkedIn (future)  | 3        |
-| **Total**                    | **20**   |
+| Phase                              | Features |
+| ---------------------------------- | -------- |
+| Phase 1 — Foundation               | 4        |
+| Phase 2 — Profile                  | 4        |
+| Phase 3 — Find Jobs                | 3        |
+| Phase 4 — Job Details              | 2        |
+| Phase 5 — Dashboard                | 4        |
+| Phase 6 — LinkedIn (future)        | 3        |
+| Phase 7 — Job Integrations (future)| 5 (provisional) |
+| Phase 8 — Profile Overview (future)| 1        |
+| **Total**                          | **26**   |
+
+_Phase 7/8 counts are provisional — future planning, refine when those phases start._
