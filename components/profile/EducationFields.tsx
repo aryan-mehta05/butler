@@ -42,6 +42,12 @@ export function EducationFields({ value, onChange }: Props): JSX.Element {
           otherHelperText="For a university outside the U.S., enter it manually."
         />
         <Field
+          label="Location (Optional)"
+          value={value.location ?? ""}
+          onChange={(next) => patch({ location: next })}
+          placeholder="E.g. Boston, MA"
+        />
+        <Field
           label="Graduation Year"
           value={value.graduationYear}
           onChange={(next) => patch({ graduationYear: next })}

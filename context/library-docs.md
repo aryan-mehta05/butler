@@ -620,6 +620,10 @@ await trackJobFound(userId, "search", score); // userId is required server-side
 
 **Check first:** Check AGENTS.md for an installed react-pdf skill. PDF generation APIs can differ from general training knowledge.
 
+> **Reality (feature 08):** the renderer lives in `lib/resume-pdf.tsx` (`import "server-only"`, exports `renderResumePdf(content): Promise<Buffer>` via `renderToBuffer`). It is **external** — `serverExternalPackages: ["pdf-parse","pdfjs-dist","@react-pdf/renderer"]` in `next.config.ts` (pdfkit/fontkit read packaged font data; don't bundle them) — and the generate route is `runtime="nodejs"`. The route **returns the raw PDF bytes**, it does NOT upload them: under client-session auth the server has no token and RLS rejects tokenless Storage/DB writes, so the **browser** (`lib/resume-generator.ts`) uploads + persists the key (same pattern as the extract route). The snippet below's `upload(path, buffer, { contentType, upsert: true })` and "save public URL" are **WRONG for this SDK** — see the corrected storage + rules below.
+>
+> **Fonts:** the built-in **Helvetica** family is sufficient — `fontFamily: "Helvetica-Bold"` / `"Helvetica-Oblique"` give real bold/italic faces with no `Font.register` (avoids server-side font-asset bundling). **Layout gotcha:** `flex: 1` on a left-side text only behaves inside a row (`flexDirection:"row"` + `justifyContent:"space-between"` for right-aligned dates); reusing a `flex:1` style in a column container collapses the box and overlaps siblings.
+
 ### Resume PDF Generation
 
 ```typescript
@@ -644,16 +648,20 @@ const ResumePDF = ({ profile }: { profile: Profile }) => (
   </Document>
 )
 
-// Generate buffer
+// Generate buffer (server, in lib/resume-pdf.tsx)
 const buffer = await renderToBuffer(<ResumePDF profile={profile} />)
+// The route returns these bytes; it does NOT upload (see Reality note above).
 
-// Upload directly to InsForge Storage
-await insforge.storage
-  .from('resumes')
-  .upload(`${userId}/resume.pdf`, buffer, {
-    contentType: 'application/pdf',
-    upsert: true
-  })
+// CORRECT storage (browser, lib/resume-generator.ts) — remove-then-upload a
+// Blob, no upsert option, persist the KEY (private bucket → url is unusable):
+const path = `${userId}/generated-resume.pdf`
+const bucket = insforge.storage.from('resumes')
+await bucket.remove(path)
+await bucket.upload(path, new Blob([bytes], { type: 'application/pdf' }))
+await insforge.database
+  .from('profiles')
+  .update({ generated_resume_url: path })
+  .eq('id', userId)
 ```
 
 **Supported CSS properties:**
@@ -662,11 +670,11 @@ Only use these — others are silently ignored:
 
 **Rules:**
 
-- Server-side only — never import in client components
+- Server-side only — never import in client components (`import "server-only"` at top)
 - Always use `renderToBuffer` — not `renderToStream` or `PDFDownloadLink`
-- PDF generation only in `app/api/resume/` routes
-- Generated buffer uploaded directly to InsForge Storage — never written to disk
-- Always save public URL to DB after upload
+- PDF generation only in `app/api/resume/` routes; `runtime = "nodejs"`; add `@react-pdf/renderer` to `serverExternalPackages`
+- The route returns the PDF **bytes**; the **browser** uploads them (client-session auth — server can't write Storage). Never write to disk.
+- Save the deterministic **storage key** to DB (`generated_resume_url`), not a public URL — the `resumes` bucket is private (its returned url is unusable). Remove-then-upload a `Blob` (no `upsert`).
 
 ---
 

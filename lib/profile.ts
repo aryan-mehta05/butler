@@ -39,6 +39,7 @@ export function emptyRole(): WorkExperience {
     id: crypto.randomUUID(),
     company: "",
     title: "",
+    location: "",
     startDate: "",
     endDate: "",
     current: false,
@@ -52,6 +53,7 @@ export function emptyEducation(): Education {
     degree: SELECT_DEFAULTS.degree,
     field: "",
     institution: "",
+    location: "",
     graduationYear: "",
     highlights: "",
   };
@@ -72,6 +74,7 @@ export function emptyLeadership(): Leadership {
     id: crypto.randomUUID(),
     organization: "",
     role: "",
+    location: "",
     startDate: "",
     endDate: "",
     current: false,
@@ -180,6 +183,9 @@ type ProfileRow = {
   salary_expectation: string | null;
   preferred_locations: string[] | null;
   resume_pdf_url: string | null;
+  // Storage key of the resume generated from the profile (feature 08). Written
+  // directly by the generate flow, never from saveProfile — so toRow omits it.
+  generated_resume_url: string | null;
 };
 
 function normalizeRole(role: WorkExperience): WorkExperience {
@@ -187,6 +193,7 @@ function normalizeRole(role: WorkExperience): WorkExperience {
     id: role.id || crypto.randomUUID(),
     company: role.company ?? "",
     title: role.title ?? "",
+    location: role.location ?? "",
     startDate: role.startDate ?? "",
     endDate: role.endDate ?? "",
     current: Boolean(role.current),
@@ -199,6 +206,7 @@ function normalizeLeadership(item: Leadership): Leadership {
     id: item.id || crypto.randomUUID(),
     organization: item.organization ?? "",
     role: item.role ?? "",
+    location: item.location ?? "",
     startDate: item.startDate ?? "",
     endDate: item.endDate ?? "",
     current: Boolean(item.current),
@@ -222,6 +230,7 @@ function normalizeEducation(item: Education): Education {
     degree: item.degree || SELECT_DEFAULTS.degree,
     field: item.field ?? "",
     institution: item.institution ?? "",
+    location: item.location ?? "",
     graduationYear: item.graduationYear ?? "",
     highlights: item.highlights ?? "",
   };
@@ -258,7 +267,7 @@ function toRow(
   form: ProfileFormState,
   resumeKey: string | null,
   completion: CompletionResult,
-): ProfileRow & {
+): Omit<ProfileRow, "generated_resume_url"> & {
   is_complete: boolean;
   completion_percent: number;
   missing_fields: string[];
@@ -298,8 +307,10 @@ function toRow(
 
 export type LoadProfileResult = {
   form: ProfileFormState | null;
-  // Storage key of the saved resume ({userId}/resume.pdf), or null if none.
+  // Storage key of the uploaded resume ({userId}/resume.pdf), or null if none.
   resumeKey: string | null;
+  // Storage key of the generated resume ({userId}/generated-resume.pdf), or null.
+  generatedResumeKey: string | null;
   error: string | null;
 };
 
@@ -316,20 +327,33 @@ export async function loadProfile(
 
     if (error) {
       console.error("[lib/profile/load]", error);
-      return { form: null, resumeKey: null, error: "Could not load profile." };
+      return {
+        form: null,
+        resumeKey: null,
+        generatedResumeKey: null,
+        error: "Could not load profile.",
+      };
     }
     // The SDK query builder is untyped (any); narrow to our known row shape.
     const row = data as ProfileRow | null;
-    if (!row) return { form: null, resumeKey: null, error: null };
+    if (!row) {
+      return { form: null, resumeKey: null, generatedResumeKey: null, error: null };
+    }
 
     return {
       form: fromRow(row, email),
       resumeKey: row.resume_pdf_url ?? null,
+      generatedResumeKey: row.generated_resume_url ?? null,
       error: null,
     };
   } catch (err: unknown) {
     console.error("[lib/profile/load]", err);
-    return { form: null, resumeKey: null, error: "Could not load profile." };
+    return {
+      form: null,
+      resumeKey: null,
+      generatedResumeKey: null,
+      error: "Could not load profile.",
+    };
   }
 }
 

@@ -43,6 +43,15 @@ type Props = {
   // Extract profile fields from the resume (staged file or stored resume).
   onExtract: () => void;
   extracting: boolean;
+  // Generate a fresh resume PDF from the profile (opens the review modal).
+  onGenerate: () => void;
+  generating: boolean;
+  // Whether the profile has enough content to generate from.
+  canGenerate: boolean;
+  // Whether a generated resume is already saved, + open it in a new tab.
+  hasGeneratedResume: boolean;
+  onViewGenerated: () => void;
+  viewingGenerated: boolean;
   // Parent-owned status line (save / view errors, auto-dismissed).
   status: ResumeStatus | null;
 };
@@ -58,6 +67,12 @@ export function ResumeUpload({
   viewingResume,
   onExtract,
   extracting,
+  onGenerate,
+  generating,
+  canGenerate,
+  hasGeneratedResume,
+  onViewGenerated,
+  viewingGenerated,
   status,
 }: Props): JSX.Element {
   // Extraction works on a freshly-staged file or an already-saved resume.
@@ -202,11 +217,24 @@ export function ResumeUpload({
             variant="primary"
             type="button"
             fullWidth
+            onClick={onGenerate}
+            disabled={!canGenerate || generating}
             icon={<FileText className="h-4 w-4" aria-hidden="true" />}
           >
-            Generate Resume from Profile
+            {generating ? "Generating…" : "Generate Resume from Profile"}
           </Button>
         </div>
+        {hasGeneratedResume ? (
+          <button
+            type="button"
+            onClick={onViewGenerated}
+            disabled={viewingGenerated}
+            className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-info-dark hover:underline disabled:opacity-60"
+          >
+            {viewingGenerated ? "Opening…" : "View your generated resume (PDF)"}
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
     </Card>
   );

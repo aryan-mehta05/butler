@@ -62,6 +62,7 @@ function buildPrompt(text: string): string {
     {
       "company": string,
       "title": string,
+      "location": string,           // "City, State/Country" if shown, else ""
       "startDate": string,          // "YYYY-MM" if known
       "endDate": string,            // "YYYY-MM", or "" if current
       "current": boolean,
@@ -73,6 +74,7 @@ function buildPrompt(text: string): string {
       "degree": one of [${DEGREE_OPTIONS.map((o) => o.value).join(", ")}],
       "field": string,
       "institution": string,
+      "location": string,           // "City, State/Country" if shown, else ""
       "graduationYear": string,     // "YYYY"
       "highlights": string          // optional: GPA, honors, relevant coursework, thesis — each on its own line ("- " prefixed). Preserve verbatim; omit if none.
     }
@@ -89,6 +91,7 @@ function buildPrompt(text: string): string {
     {
       "organization": string,
       "role": string,
+      "location": string,           // "City, State/Country" if shown, else ""
       "startDate": string,          // "YYYY-MM" if known
       "endDate": string,            // "YYYY-MM", or "" if current
       "current": boolean,
@@ -146,6 +149,7 @@ function roleArray(value: unknown): ExtractedRole[] | undefined {
     out.push({
       company,
       title,
+      location: str(r.location) ?? "",
       startDate: str(r.startDate) ?? "",
       endDate: str(r.endDate) ?? "",
       current: r.current === true,
@@ -169,6 +173,7 @@ function leadershipArray(value: unknown): ExtractedLeadership[] | undefined {
     out.push({
       organization,
       role,
+      location: str(r.location) ?? "",
       startDate: str(r.startDate) ?? "",
       endDate: str(r.endDate) ?? "",
       current: r.current === true,
@@ -207,6 +212,7 @@ function educationArray(value: unknown): ExtractedEducation[] | undefined {
     const degree = enumValue(e.degree, DEGREE_VALUES);
     const field = str(e.field);
     const institution = str(e.institution);
+    const location = str(e.location);
     const graduationYear = str(e.graduationYear);
     const highlights = str(e.highlights);
     if (!degree && !field && !institution && !graduationYear && !highlights) {
@@ -216,6 +222,7 @@ function educationArray(value: unknown): ExtractedEducation[] | undefined {
       degree: degree ?? "",
       field: field ?? "",
       institution: institution ?? "",
+      location: location ?? "",
       graduationYear: graduationYear ?? "",
       highlights: highlights ?? "",
     });

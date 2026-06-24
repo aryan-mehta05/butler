@@ -8,6 +8,7 @@ import { CompletionIndicator } from "@/components/profile/CompletionIndicator";
 import { ConnectedAccounts } from "@/components/profile/ConnectedAccounts";
 import { ResumeUpload, type ResumeStatus } from "@/components/profile/ResumeUpload";
 import { ResumeExtractReview } from "@/components/profile/ResumeExtractReview";
+import { ResumeGenerateModal } from "@/components/profile/ResumeGenerateModal";
 import { EntrySection } from "@/components/profile/EntrySection";
 import { RoleFields } from "@/components/profile/RoleFields";
 import { ProjectFields } from "@/components/profile/ProjectFields";
@@ -21,8 +22,14 @@ import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { MultiSelect } from "@/components/ui/MultiSelect";
 import { trackProfileCompleted } from "@/lib/analytics";
+import { degreeLabel, formatDateRange } from "@/lib/format-dates";
 import {
-  DEGREE_OPTIONS,
+  generateResumePdf,
+  requestResumeDraft,
+  uploadGeneratedResume,
+  type Density,
+} from "@/lib/resume-generator";
+import {
   EXPERIENCE_OPTIONS,
   INDUSTRIES,
   REMOTE_OPTIONS,
@@ -54,33 +61,9 @@ import type {
   Leadership,
   Project,
   ProfileFormState,
+  ResumeContent,
   WorkExperience,
 } from "@/types";
-
-// "January 2022" → "Jan 2022" for compact card display.
-function shortenMonth(value: string): string {
-  const [month, year] = value.trim().split(/\s+/);
-  return month && year ? `${month.slice(0, 3)} ${year}` : value;
-}
-
-function dateRange(item: {
-  startDate: string;
-  endDate: string;
-  current: boolean;
-}): string {
-  const start = item.startDate ? shortenMonth(item.startDate) : "";
-  const end = item.current
-    ? "Present"
-    : item.endDate
-      ? shortenMonth(item.endDate)
-      : "";
-  if (start && end) return `${start} – ${end}`;
-  return start || end || "";
-}
-
-function degreeLabel(value: string): string {
-  return DEGREE_OPTIONS.find((o) => o.value === value)?.label ?? value;
-}
 
 function isEducationEntryComplete(entry: Education): boolean {
   return Boolean(
@@ -117,6 +100,14 @@ export function ProfileForm(): JSX.Element {
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string | null>(null);
   const completedFired = useRef<boolean>(false);
 
+  // Resume generation (feature 08): fetch an editable draft → review/edit modal
+  // → render PDF + upload. `draft` open = modal visible.
+  const [draftLoading, setDraftLoading] = useState<boolean>(false);
+  const [draft, setDraft] = useState<ResumeContent | null>(null);
+  const [generatingPdf, setGeneratingPdf] = useState<boolean>(false);
+  const [generatedResumeKey, setGeneratedResumeKey] = useState<string | null>(null);
+  const [viewingGenerated, setViewingGenerated] = useState<boolean>(false);
+
   useEffect(() => {
     if (!user) return;
     let active = true;
@@ -126,6 +117,7 @@ export function ProfileForm(): JSX.Element {
       const next = result.form ?? emptyProfile(user.email ?? "");
       setForm(next);
       setExistingResumeKey(result.resumeKey);
+      setGeneratedResumeKey(result.generatedResumeKey);
       setLastSavedSnapshot(JSON.stringify(next));
       completedFired.current = computeCompletion(next).isComplete;
       setLoading(false);
@@ -332,6 +324,82 @@ export function ProfileForm(): JSX.Element {
     setExtractReview(null);
   };
 
+  // Fetch an editable draft from the current (in-memory) profile, then open the
+  // review modal. Uses the live form so unsaved edits flow into the resume.
+  const handleGenerate = async (): Promise<void> => {
+    if (!user || draftLoading) return;
+    if (isProfileEmpty(form)) {
+      setResumeStatus({
+        text: "Add some profile details before generating a resume.",
+        tone: "error",
+      });
+      return;
+    }
+    setDraftLoading(true);
+    setResumeStatus(null);
+    const { data, error } = await requestResumeDraft(form, false);
+    if (data) {
+      setDraft(data);
+    } else {
+      setResumeStatus({
+        text: error ?? "Could not draft your resume.",
+        tone: "error",
+      });
+    }
+    setDraftLoading(false);
+  };
+
+  // Render the final edited content to a PDF, upload it to its own key, open it
+  // in a new tab, and close the modal. The uploaded original is left untouched.
+  const handleGeneratePdf = async (
+    content: ResumeContent,
+    density: Density,
+  ): Promise<void> => {
+    if (!user) return;
+    setGeneratingPdf(true);
+    setResumeStatus(null);
+    const { blob, error } = await generateResumePdf(content, { density });
+    if (!blob) {
+      setResumeStatus({ text: error ?? "Could not generate your resume.", tone: "error" });
+      setGeneratingPdf(false);
+      return;
+    }
+    const { key, error: uploadError } = await uploadGeneratedResume(user.id, blob);
+    if (key) {
+      setGeneratedResumeKey(key);
+      const objectUrl = URL.createObjectURL(blob);
+      window.open(objectUrl, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      setDraft(null);
+      setResumeStatus({ text: "Resume generated.", tone: "success" });
+    } else {
+      setResumeStatus({
+        text: uploadError ?? "Could not save your generated resume.",
+        tone: "error",
+      });
+    }
+    setGeneratingPdf(false);
+  };
+
+  // Open the saved generated resume in a new tab (authenticated download).
+  const handleViewGenerated = async (): Promise<void> => {
+    if (!generatedResumeKey) return;
+    setViewingGenerated(true);
+    setResumeStatus(null);
+    const { blob, error } = await downloadResume(generatedResumeKey);
+    if (blob) {
+      const objectUrl = URL.createObjectURL(blob);
+      window.open(objectUrl, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    } else {
+      setResumeStatus({
+        text: error ?? "Could not open your generated resume.",
+        tone: "error",
+      });
+    }
+    setViewingGenerated(false);
+  };
+
   const { percent, missing } = computeCompletion(form);
 
   const errors = {
@@ -404,6 +472,12 @@ export function ProfileForm(): JSX.Element {
         viewingResume={viewingResume}
         onExtract={handleExtract}
         extracting={extracting}
+        onGenerate={() => void handleGenerate()}
+        generating={draftLoading}
+        canGenerate={!isProfileEmpty(form)}
+        hasGeneratedResume={Boolean(generatedResumeKey)}
+        onViewGenerated={() => void handleViewGenerated()}
+        viewingGenerated={viewingGenerated}
         status={resumeStatus}
       />
 
@@ -532,7 +606,7 @@ export function ProfileForm(): JSX.Element {
               card={(r) => ({
                 title: r.title || "Untitled role",
                 subtitle: r.company || undefined,
-                meta: dateRange(r),
+                meta: formatDateRange(r),
               })}
               renderForm={(draft, setDraft) => (
                 <RoleFields
@@ -620,7 +694,7 @@ export function ProfileForm(): JSX.Element {
               card={(l) => ({
                 title: l.role || "Untitled",
                 subtitle: l.organization || undefined,
-                meta: dateRange(l),
+                meta: formatDateRange(l),
               })}
               renderForm={(draft, setDraft) => (
                 <RoleFields
@@ -707,6 +781,16 @@ export function ProfileForm(): JSX.Element {
           extracted={extractReview}
           onCancel={() => setExtractReview(null)}
           onConfirm={handleApplyExtract}
+        />
+      ) : null}
+
+      {draft ? (
+        <ResumeGenerateModal
+          content={draft}
+          redraft={(rewrite) => requestResumeDraft(form, rewrite)}
+          onCancel={() => setDraft(null)}
+          onGenerate={(content, density) => void handleGeneratePdf(content, density)}
+          generating={generatingPdf}
         />
       ) : null}
 

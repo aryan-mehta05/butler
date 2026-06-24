@@ -5,6 +5,7 @@ import { inputClass, labelClass } from "@/components/ui/styles";
 
 // Shape shared by work experience and leadership/volunteering entries.
 type RoleLike = {
+  location?: string;
   startDate: string;
   endDate: string;
   current: boolean;
@@ -63,6 +64,13 @@ export function RoleFields<T extends RoleLike>({
           placeholder={secondaryPlaceholder}
         />
       </div>
+
+      <Field
+        label="Location (Optional)"
+        value={value.location ?? ""}
+        onChange={(next) => patch({ location: next } as Partial<T>)}
+        placeholder="E.g. San Francisco, CA"
+      />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <MonthYearPicker

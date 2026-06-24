@@ -3,14 +3,15 @@
 import { useEffect, useRef, type JSX, type ReactNode } from "react";
 import { X } from "lucide-react";
 
-type ModalSize = "md" | "lg";
+type ModalSize = "md" | "lg" | "xl";
 
 type Props = {
   open: boolean;
   onClose: () => void;
   title: string;
   // Panel width. "md" (default) = max-w-lg; "lg" = max-w-4xl for wider content
-  // like the side-by-side resume-extraction review.
+  // like the side-by-side resume-extraction review; "xl" = max-w-6xl for the
+  // side-by-side resume generate + live preview (feature 08b).
   size?: ModalSize;
   children: ReactNode;
 };
@@ -18,6 +19,7 @@ type Props = {
 const SIZE_CLASS: Record<ModalSize, string> = {
   md: "max-w-lg",
   lg: "max-w-4xl",
+  xl: "max-w-6xl",
 };
 
 // Native <dialog> in the top layer (no position: fixed). Esc + backdrop close.
