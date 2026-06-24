@@ -118,13 +118,31 @@ Wire profile form to InsForge DB.
 
 ---
 
+### 06c Resume Persistence, Save UX & Preview
+
+Hardening of the resume flow before extraction (07 reads the uploaded resume).
+
+**Logic:**
+
+- Persist resume reliably: store the deterministic storage **key** (`{user_id}/resume.pdf`) in `profiles.resume_pdf_url`, not the private bucket's unusable `url`. Existence/label/preview key off it (fixes the "filename disappears on save/refresh" report).
+- `downloadResume(key)` in `lib/profile.ts` — authenticated `download()` → PDF-typed Blob.
+
+**UI:**
+
+- **Save resume** button in the Resume card — persists the staged file immediately (same idempotent upsert as delete-role); **Save Profile** at the bottom still also persists any staged resume.
+- **View resume** button — opens the stored resume in a new tab via object URL.
+- Status line + duplicate-click guards: "Resume uploaded." / "File already uploaded." / "Profile already saved — no changes to save." (UX behavior guard; the DB already can't duplicate — single upsert on `id` + fixed path).
+- **Extract Profile from Resume** button added (inert, enabled only when a resume exists) as feature 07's entry point.
+
+---
+
 ### 07 AI Profile Extraction from Resume
 
 Extract from Resume button — GPT-4o reads uploaded PDF and auto-fills profile form fields.
 
 **UI:**
 
-- Extract from Resume button appears after a resume is selected/uploaded (this is the currently-missing piece: feature 06 only stores the file, it does not offer extraction yet)
+- **Extract Profile from Resume** button — already built and placed in the Resume card (feature 06c), currently inert (enabled only when a stored resume exists). Feature 07 just wires its `onExtract` handler to the extraction logic below; no new button needed.
 - Loading state while processing
 - **Overwrite vs keep choice:** if the form already has values, prompt before replacing — e.g. "Overwrite profile fields with details from this resume?" (confirm) so the user controls it. On a first/empty profile, populate directly (no destructive overwrite to worry about).
 - Form fields populate automatically after extraction; user reviews/edits, then saves manually
@@ -531,7 +549,7 @@ Use the connected account to help apply across job types.
 - Profile photo/avatar; name · current title · location.
 - Each profile section rendered read-only with a **per-section completeness flag** (a clear "needs attention" marker on sections with missing required fields) + a quick link to edit that section.
 - Attached-profile **buttons**: LinkedIn, GitHub, Portfolio (themed). **LinkedIn connected status** badge (from Phase 6).
-- Resume: present/uploaded status + view/download (authenticated `download()`).
+- Resume: present/uploaded status + view/download. **(View via authenticated `download()` → object URL → new tab already shipped in feature 06c; this page just surfaces present/uploaded status read-only.)**
 
 **Schema/notes:**
 

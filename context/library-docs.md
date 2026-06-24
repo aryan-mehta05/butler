@@ -144,25 +144,38 @@ All four tables (`profiles`, `agent_runs`, `jobs`, `agent_logs`) and the private
 
 > **The `resumes` bucket is PRIVATE (`isPublic: false`, created in feature 04).** It is not world-readable, so `getPublicUrl()` does **not** return an accessible link. Reads go through the authenticated `download(path)` (returns a Blob) using the same user's session. Isolation is enforced by the `{user_id}/` path convention in app code.
 >
-> **Correction (feature 06): `upload(path, file)` takes NO options — there is no `upsert`, `contentType`, etc.**, and same-key uploads **auto-rename** on the backend. To overwrite at a fixed path (the base resume), **`remove(path)` first, then `upload(path, file)`**. `upload` returns `{ data: { url, key, ... } }`.
+> **Correction (feature 06): `upload(path, file)` takes NO options — there is no `upsert`, `contentType`, etc.**, and same-key uploads **auto-rename** on the backend. To overwrite at a fixed path (the base resume), **`remove(path)` first, then `upload(path, file)`**. `upload` returns `{ data: { key, bucket, url, size, uploadedAt, mimeType } }`.
+>
+> **Correction (feature 06c): store the deterministic KEY, not the returned `url`.** For a private bucket the returned `url` is not a usable link (and is fragile across overwrites — it carries a `?v=` hash). We persist the storage **key** (`{user_id}/resume.pdf`) in `profiles.resume_pdf_url` (column name kept for now; it holds a key). Existence checks, the dropzone label, and preview all key off this. `download(key)` round-trips against the same path.
 
 ```typescript
 // Overwrite at a deterministic path: remove then upload (no upsert option)
+const path = `${userId}/resume.pdf`;
 const bucket = insforge.storage.from("resumes");
-await bucket.remove(`${userId}/resume.pdf`); // ignore error if absent
-const { data, error } = await bucket.upload(`${userId}/resume.pdf`, file); // file: File | Blob
-// resume_pdf_url ← data.url
+await bucket.remove(path); // ignore error if absent
+const { data, error } = await bucket.upload(path, file); // file: File | Blob
+// resume_pdf_url ← path  (the KEY — never data.url, which is unusable for a private bucket)
+
+// Preview / read back: authenticated download → Blob → object URL → new tab
+const { data: blob, error: dlErr } = await bucket.download(path);
+const objectUrl = URL.createObjectURL(
+  new Blob([blob], { type: "application/pdf" }), // re-type so the browser renders inline
+);
+window.open(objectUrl, "_blank", "noopener,noreferrer");
+setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000); // keep alive for the new tab, then revoke
 ```
+
+`lib/profile.ts` wraps these: `saveProfile` stores the key, `downloadResume(key)` returns a PDF-typed Blob for the client to open.
 
 **Storage paths:**
 
-- Base resume: `resumes/{user_id}/resume.pdf`
+- Base resume: `resumes/{user_id}/resume.pdf` — this deterministic path is the actual single-resume constraint (not the column). Future multi-resume → a `resumes` table (rows, not a jsonb array) + `{user_id}/{resume_id}.pdf`.
 
 **Rules:**
 
 - `upload(path, file)` has no options — to overwrite, `remove()` then `upload()` (never rely on a non-existent `upsert`)
-- Bucket is private — never assume a public URL; serve via authenticated `download()` (used from feature 07/08 onward)
-- Always save the returned `data.url` back to the DB after upload
+- Bucket is private — never assume a public URL; serve via authenticated `download()` → Blob → object URL (client-side preview works on the live session; **`pdf-parse` in feature 07 still needs the bytes server-side**, which is the known client-session gap)
+- Save the deterministic **key** (the path) back to the DB after upload — never `data.url`
 - Never write files to disk — upload the `File`/`Blob` directly
 - Isolation is the `{user_id}/` path + RLS-protected DB reference — never list/serve another user's path
 

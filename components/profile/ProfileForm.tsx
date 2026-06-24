@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type JSX } from "react";
-import { Plus } from "lucide-react";
+import { CircleAlert, Plus } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AuthSpinner } from "@/components/auth/AuthSpinner";
 import { CompletionIndicator } from "@/components/profile/CompletionIndicator";
 import { ConnectedAccounts } from "@/components/profile/ConnectedAccounts";
-import { ResumeUpload } from "@/components/profile/ResumeUpload";
+import { ResumeUpload, type ResumeStatus } from "@/components/profile/ResumeUpload";
 import { Field } from "@/components/profile/Field";
 import { PhoneField } from "@/components/profile/PhoneField";
 import { SelectField } from "@/components/profile/SelectField";
@@ -28,6 +28,7 @@ import {
 import {
   MAX_ROLES,
   computeCompletion,
+  downloadResume,
   emptyProfile,
   loadProfile,
   saveProfile,
@@ -50,11 +51,17 @@ export function ProfileForm(): JSX.Element {
   const [form, setForm] = useState<ProfileFormState>(() => emptyProfile(""));
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<boolean>(false);
+  const [profileStatus, setProfileStatus] = useState<ResumeStatus | null>(null);
   const [showErrors, setShowErrors] = useState<boolean>(false);
   const [stagedResume, setStagedResume] = useState<File | null>(null);
-  const [existingResumeUrl, setExistingResumeUrl] = useState<string | null>(null);
+  const [existingResumeKey, setExistingResumeKey] = useState<string | null>(null);
+  const [savingResume, setSavingResume] = useState<boolean>(false);
+  const [viewingResume, setViewingResume] = useState<boolean>(false);
+  const [resumeStatus, setResumeStatus] = useState<ResumeStatus | null>(null);
+  // Original filename of a resume saved this session (lost across reloads).
+  const [savedFileName, setSavedFileName] = useState<string | null>(null);
+  // Snapshot of the last-persisted form, for the "no changes to save" guard.
+  const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [editingRole, setEditingRole] = useState<WorkExperience | null>(null);
   const completedFired = useRef<boolean>(false);
@@ -67,7 +74,8 @@ export function ProfileForm(): JSX.Element {
       if (!active) return;
       const next = result.form ?? emptyProfile(user.email ?? "");
       setForm(next);
-      setExistingResumeUrl(result.resumePdfUrl);
+      setExistingResumeKey(result.resumeKey);
+      setLastSavedSnapshot(JSON.stringify(next));
       completedFired.current = computeCompletion(next).isComplete;
       setLoading(false);
     });
@@ -76,6 +84,20 @@ export function ProfileForm(): JSX.Element {
       active = false;
     };
   }, [user]);
+
+  // Status lines behave like notifications — auto-dismiss after a few seconds.
+  // (Inline required-field errors live in `errors` and persist independently.)
+  useEffect(() => {
+    if (!profileStatus) return;
+    const timer = setTimeout(() => setProfileStatus(null), 5000);
+    return () => clearTimeout(timer);
+  }, [profileStatus]);
+
+  useEffect(() => {
+    if (!resumeStatus) return;
+    const timer = setTimeout(() => setResumeStatus(null), 5000);
+    return () => clearTimeout(timer);
+  }, [resumeStatus]);
 
   const set = <K extends keyof ProfileFormState>(
     key: K,
@@ -123,42 +145,120 @@ export function ProfileForm(): JSX.Element {
     };
     setForm(next);
     setSaving(true);
-    setSaveError(null);
-    setSaved(false);
-    const result = await saveProfile(user.id, next, { existingResumeUrl });
+    setProfileStatus(null);
+    const result = await saveProfile(user.id, next, { existingResumeKey });
     if (result.success) {
-      setExistingResumeUrl(result.resumePdfUrl);
-      setSaved(true);
+      setExistingResumeKey(result.resumeKey);
+      setLastSavedSnapshot(JSON.stringify(next));
+      setProfileStatus({ text: "Profile saved.", tone: "success" });
     } else {
-      setSaveError(result.error);
+      setProfileStatus({
+        text: result.error ?? "Could not save your profile.",
+        tone: "error",
+      });
     }
     setSaving(false);
   };
 
+  // Dirty when the form differs from the last save, or a resume is staged.
+  const isDirty =
+    JSON.stringify(form) !== lastSavedSnapshot || stagedResume !== null;
+
   const handleSave = async (): Promise<void> => {
     if (!user) return;
+    if (!isDirty) {
+      setProfileStatus({
+        text: "Profile already saved — no changes to save.",
+        tone: "error",
+      });
+      return;
+    }
     setShowErrors(true);
     setSaving(true);
-    setSaveError(null);
-    setSaved(false);
+    setProfileStatus(null);
 
     const result = await saveProfile(user.id, form, {
       resumeFile: stagedResume,
-      existingResumeUrl,
+      existingResumeKey,
     });
 
     if (result.success) {
-      setExistingResumeUrl(result.resumePdfUrl);
+      if (stagedResume) setSavedFileName(stagedResume.name);
+      setExistingResumeKey(result.resumeKey);
       setStagedResume(null);
-      setSaved(true);
+      setLastSavedSnapshot(JSON.stringify(form));
+      setProfileStatus({ text: "Profile saved.", tone: "success" });
       if (result.completion.isComplete && !completedFired.current) {
         completedFired.current = true;
         trackProfileCompleted();
       }
     } else {
-      setSaveError(result.error);
+      setProfileStatus({
+        text: result.error ?? "Could not save your profile.",
+        tone: "error",
+      });
     }
     setSaving(false);
+  };
+
+  // Persist just the staged resume, independent of the bottom Save Profile.
+  const handleSaveResume = async (): Promise<void> => {
+    if (!user) return;
+    if (!stagedResume) {
+      setResumeStatus({ text: "File already uploaded.", tone: "error" });
+      return;
+    }
+    setSavingResume(true);
+    setResumeStatus(null);
+    const result = await saveProfile(user.id, form, {
+      resumeFile: stagedResume,
+      existingResumeKey,
+    });
+    if (result.success) {
+      setSavedFileName(stagedResume.name);
+      setExistingResumeKey(result.resumeKey);
+      setStagedResume(null);
+      setLastSavedSnapshot(JSON.stringify(form));
+      setResumeStatus({ text: "Resume uploaded.", tone: "success" });
+      if (result.completion.isComplete && !completedFired.current) {
+        completedFired.current = true;
+        trackProfileCompleted();
+      }
+    } else {
+      setResumeStatus({
+        text: result.error ?? "Could not save your resume.",
+        tone: "error",
+      });
+    }
+    setSavingResume(false);
+  };
+
+  // Open the stored resume in a new tab via an authenticated download.
+  const handleViewResume = async (): Promise<void> => {
+    if (!existingResumeKey) return;
+    setViewingResume(true);
+    setResumeStatus(null);
+    const { blob, error } = await downloadResume(existingResumeKey);
+    if (blob) {
+      const objectUrl = URL.createObjectURL(blob);
+      window.open(objectUrl, "_blank", "noopener,noreferrer");
+      // Keep the object URL alive long enough for the new tab to load it.
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    } else {
+      setResumeStatus({
+        text: error ?? "Could not open your resume.",
+        tone: "error",
+      });
+    }
+    setViewingResume(false);
+  };
+
+  // Feature 07 entry point — inert until extraction logic lands.
+  const handleExtract = (): void => {
+    setResumeStatus({
+      text: "Resume extraction is coming in the next update.",
+      tone: "info",
+    });
   };
 
   const { percent, missing } = computeCompletion(form);
@@ -183,11 +283,8 @@ export function ProfileForm(): JSX.Element {
         : undefined,
   };
 
-  const resumeLabel = stagedResume
-    ? stagedResume.name
-    : existingResumeUrl
-      ? "Current resume uploaded (PDF)"
-      : null;
+  const stagedFileName = stagedResume?.name ?? null;
+  const hasStoredResume = Boolean(existingResumeKey);
 
   if (loading) {
     return (
@@ -199,6 +296,23 @@ export function ProfileForm(): JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
+      {isDirty ? (
+        <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-error/30 bg-error/10 px-5 py-4 sm:flex-row sm:items-center">
+          <p className="inline-flex items-center gap-2 text-sm font-medium text-error">
+            <CircleAlert className="h-5 w-5" aria-hidden="true" />
+            You have unsaved changes.
+          </p>
+          <Button
+            variant="primary"
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={saving}
+          >
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </div>
+      ) : null}
+
       {missing.length > 0 ? (
         <CompletionIndicator percent={percent} missing={missing} />
       ) : null}
@@ -208,9 +322,17 @@ export function ProfileForm(): JSX.Element {
       <ResumeUpload
         onFileSelected={(file) => {
           setStagedResume(file);
-          setSaved(false);
+          setResumeStatus(null);
         }}
-        selectedFileName={resumeLabel}
+        stagedFileName={stagedFileName}
+        hasStoredResume={hasStoredResume}
+        savedFileName={savedFileName}
+        onSaveResume={() => void handleSaveResume()}
+        savingResume={savingResume}
+        onViewResume={() => void handleViewResume()}
+        viewingResume={viewingResume}
+        onExtract={handleExtract}
+        status={resumeStatus}
       />
 
       <Card>
@@ -448,18 +570,23 @@ export function ProfileForm(): JSX.Element {
           size="block"
           fullWidth
           type="button"
-          onClick={handleSave}
-          disabled={saving}
+          onClick={() => void handleSave()}
+          disabled={saving || !isDirty}
         >
-          {saving ? "Saving…" : "Save Profile"}
+          {saving ? "Saving…" : isDirty ? "Save Profile" : "Saved"}
         </Button>
-        {saveError ? (
-          <p role="alert" className="text-center text-sm text-error">
-            {saveError}
-          </p>
-        ) : saved ? (
-          <p role="status" className="text-center text-sm text-success">
-            Profile saved.
+        {profileStatus ? (
+          <p
+            role={profileStatus.tone === "error" ? "alert" : "status"}
+            className={`text-center text-sm ${
+              profileStatus.tone === "error"
+                ? "text-error"
+                : profileStatus.tone === "success"
+                  ? "text-success"
+                  : "text-text-secondary"
+            }`}
+          >
+            {profileStatus.text}
           </p>
         ) : null}
       </div>

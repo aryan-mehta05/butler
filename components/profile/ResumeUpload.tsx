@@ -1,39 +1,79 @@
 "use client";
 
 import { useState, type DragEvent, type JSX } from "react";
-import { CloudUpload, FileText } from "lucide-react";
+import {
+  CloudUpload,
+  ExternalLink,
+  FileText,
+  Save,
+  Sparkles,
+} from "lucide-react";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
+export type ResumeStatus = {
+  text: string;
+  // idempotent + error messages render red; success is green; info is neutral.
+  tone: "info" | "success" | "error";
+};
+
+const STATUS_TONE: Record<ResumeStatus["tone"], string> = {
+  info: "text-text-secondary",
+  success: "text-success",
+  error: "text-error",
+};
+
 type Props = {
-  // The staged file is owned by the parent (ProfileForm) and uploaded on Save.
+  // The staged file is owned by the parent (ProfileForm) and uploaded on save.
   onFileSelected: (file: File | null) => void;
-  // Label to show in the dropzone: a staged file name, an existing resume, or null.
-  selectedFileName: string | null;
+  // Name of the file staged this session, or null when nothing is staged.
+  stagedFileName: string | null;
+  // Whether a resume is already persisted in storage for this user.
+  hasStoredResume: boolean;
+  // Original filename if a resume was saved this session (lost across reloads).
+  savedFileName: string | null;
+  // Persist the staged resume immediately (decoupled from Save Profile).
+  onSaveResume: () => void;
+  savingResume: boolean;
+  // Open the stored resume in a new tab (authenticated download → object URL).
+  onViewResume: () => void;
+  viewingResume: boolean;
+  // Feature 07 entry point — inert placeholder for now.
+  onExtract: () => void;
+  // Parent-owned status line (save / view errors, auto-dismissed).
+  status: ResumeStatus | null;
 };
 
 export function ResumeUpload({
   onFileSelected,
-  selectedFileName,
+  stagedFileName,
+  hasStoredResume,
+  savedFileName,
+  onSaveResume,
+  savingResume,
+  onViewResume,
+  viewingResume,
+  onExtract,
+  status,
 }: Props): JSX.Element {
   const [isDragging, setIsDragging] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
 
   const acceptFile = (file: File | undefined): void => {
     if (!file) return;
     if (file.type !== "application/pdf") {
-      setError("Please choose a PDF file.");
+      setFileError("Please choose a PDF file.");
       onFileSelected(null);
       return;
     }
     if (file.size > MAX_SIZE_BYTES) {
-      setError("That file is over 5MB. Please choose a smaller PDF.");
+      setFileError("That file is over 5MB. Please choose a smaller PDF.");
       onFileSelected(null);
       return;
     }
-    setError(null);
+    setFileError(null);
     onFileSelected(file);
   };
 
@@ -67,10 +107,30 @@ export function ResumeUpload({
         }`}
       >
         <CloudUpload className="h-7 w-7 text-accent" aria-hidden="true" />
-        <div className="flex flex-col gap-1">
-          <p className="text-sm font-medium text-text-primary">
-            {selectedFileName ?? "Click to upload or drag and drop"}
-          </p>
+        <div className="flex flex-col items-center gap-1">
+          {stagedFileName ? (
+            // Staged but not uploaded yet — shown plainly (not yet viewable).
+            <p className="text-sm font-medium text-text-primary">
+              {stagedFileName}
+            </p>
+          ) : hasStoredResume ? (
+            // Saved — render the resume as a blue, clickable link to preview it.
+            <button
+              type="button"
+              onClick={onViewResume}
+              disabled={viewingResume}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-info-dark hover:underline disabled:opacity-60"
+            >
+              {viewingResume
+                ? "Opening…"
+                : (savedFileName ?? "View your uploaded resume (PDF)")}
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : (
+            <p className="text-sm font-medium text-text-primary">
+              Upload your resume (PDF)
+            </p>
+          )}
           <p className="text-xs text-text-muted">
             PDF formatting only. Maximum file size 5MB.
           </p>
@@ -84,24 +144,65 @@ export function ResumeUpload({
             onChange={(event) => acceptFile(event.target.files?.[0])}
           />
         </label>
-        {error ? (
+        {fileError ? (
           <p role="alert" className="text-xs text-error">
-            {error}
+            {fileError}
           </p>
         ) : null}
       </div>
 
-      <div className="flex flex-col items-start justify-between gap-3 border-t border-border pt-4 sm:flex-row sm:items-center">
-        <p className="text-sm text-text-secondary">
-          Need a fresh document based on the fields below?
-        </p>
-        <Button
-          variant="primary"
-          type="button"
-          icon={<FileText className="h-4 w-4" aria-hidden="true" />}
+      {/* Save the staged resume — only while it is unsaved. */}
+      {stagedFileName ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            type="button"
+            onClick={onSaveResume}
+            disabled={savingResume}
+            icon={<Save className="h-4 w-4" aria-hidden="true" />}
+          >
+            {savingResume ? "Saving…" : "Save resume"}
+          </Button>
+          <span className="text-xs text-text-muted">
+            This resume isn’t saved yet.
+          </span>
+        </div>
+      ) : null}
+
+      {status ? (
+        <p
+          role={status.tone === "success" ? "status" : "alert"}
+          className={`text-sm ${STATUS_TONE[status.tone]}`}
         >
-          Generate Resume from Profile
-        </Button>
+          {status.text}
+        </p>
+      ) : null}
+
+      <div className="flex flex-col gap-3 border-t border-border pt-4">
+        <p className="text-center text-sm text-text-secondary">
+          Use your uploaded resume to auto-fill your profile, or generate a
+          fresh, tailored resume from the details below.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Button
+            variant="secondary"
+            type="button"
+            fullWidth
+            onClick={onExtract}
+            disabled={!hasStoredResume}
+            icon={<Sparkles className="h-4 w-4" aria-hidden="true" />}
+          >
+            Extract Profile from Resume
+          </Button>
+          <Button
+            variant="primary"
+            type="button"
+            fullWidth
+            icon={<FileText className="h-4 w-4" aria-hidden="true" />}
+          >
+            Generate Resume from Profile
+          </Button>
+        </div>
       </div>
     </Card>
   );

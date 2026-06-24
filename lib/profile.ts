@@ -176,7 +176,7 @@ function fromRow(row: ProfileRow, email: string): ProfileFormState {
 function toRow(
   userId: string,
   form: ProfileFormState,
-  resumePdfUrl: string | null,
+  resumeKey: string | null,
   completion: CompletionResult,
 ): ProfileRow & {
   is_complete: boolean;
@@ -204,7 +204,10 @@ function toRow(
     remote_preference: form.remotePreference,
     salary_expectation: form.salaryExpectation.trim(),
     preferred_locations: splitList(form.preferredLocations),
-    resume_pdf_url: resumePdfUrl,
+    // resume_pdf_url holds the deterministic storage KEY ({userId}/resume.pdf),
+    // not a URL — the bucket is private, so the returned upload `url` is not a
+    // usable link (it can come back empty). The key drives existence + preview.
+    resume_pdf_url: resumeKey,
     is_complete: completion.isComplete,
     completion_percent: completion.percent,
     missing_fields: completion.missing,
@@ -213,7 +216,8 @@ function toRow(
 
 export type LoadProfileResult = {
   form: ProfileFormState | null;
-  resumePdfUrl: string | null;
+  // Storage key of the saved resume ({userId}/resume.pdf), or null if none.
+  resumeKey: string | null;
   error: string | null;
 };
 
@@ -230,37 +234,37 @@ export async function loadProfile(
 
     if (error) {
       console.error("[lib/profile/load]", error);
-      return { form: null, resumePdfUrl: null, error: "Could not load profile." };
+      return { form: null, resumeKey: null, error: "Could not load profile." };
     }
     // The SDK query builder is untyped (any); narrow to our known row shape.
     const row = data as ProfileRow | null;
-    if (!row) return { form: null, resumePdfUrl: null, error: null };
+    if (!row) return { form: null, resumeKey: null, error: null };
 
     return {
       form: fromRow(row, email),
-      resumePdfUrl: row.resume_pdf_url ?? null,
+      resumeKey: row.resume_pdf_url ?? null,
       error: null,
     };
   } catch (err: unknown) {
     console.error("[lib/profile/load]", err);
-    return { form: null, resumePdfUrl: null, error: "Could not load profile." };
+    return { form: null, resumeKey: null, error: "Could not load profile." };
   }
 }
 
 export type SaveProfileResult = {
   success: boolean;
   error: string | null;
-  resumePdfUrl: string | null;
+  resumeKey: string | null;
   completion: CompletionResult;
 };
 
 export async function saveProfile(
   userId: string,
   form: ProfileFormState,
-  options: { resumeFile?: File | null; existingResumeUrl?: string | null } = {},
+  options: { resumeFile?: File | null; existingResumeKey?: string | null } = {},
 ): Promise<SaveProfileResult> {
   const completion = computeCompletion(form);
-  let resumePdfUrl = options.existingResumeUrl ?? null;
+  let resumeKey = options.existingResumeKey ?? null;
 
   try {
     if (options.resumeFile) {
@@ -275,16 +279,18 @@ export async function saveProfile(
         return {
           success: false,
           error: "Could not upload your resume. Please try again.",
-          resumePdfUrl,
+          resumeKey,
           completion,
         };
       }
-      resumePdfUrl = data.url;
+      // Store the deterministic path we uploaded to, not data.url — a private
+      // bucket's returned url is not a usable link. download(key) round-trips.
+      resumeKey = path;
     }
 
     const { error } = await insforge.database
       .from("profiles")
-      .upsert(toRow(userId, form, resumePdfUrl, completion), {
+      .upsert(toRow(userId, form, resumeKey, completion), {
         onConflict: "id",
       });
 
@@ -293,20 +299,44 @@ export async function saveProfile(
       return {
         success: false,
         error: "Could not save your profile. Please try again.",
-        resumePdfUrl,
+        resumeKey,
         completion,
       };
     }
 
-    return { success: true, error: null, resumePdfUrl, completion };
+    return { success: true, error: null, resumeKey, completion };
   } catch (err: unknown) {
     console.error("[lib/profile/save]", err);
     return {
       success: false,
       error: "Could not save your profile. Please try again.",
-      resumePdfUrl,
+      resumeKey,
       completion,
     };
+  }
+}
+
+// Fetch the saved resume for in-browser preview. The bucket is private, so we
+// authenticate via the live session and pull the bytes as a Blob; the caller
+// turns it into an object URL and opens it. Re-typed as application/pdf so the
+// browser renders it inline instead of forcing a download.
+export async function downloadResume(
+  key: string,
+): Promise<{ blob: Blob | null; error: string | null }> {
+  try {
+    const { data, error } = await insforge.storage
+      .from(RESUME_BUCKET)
+      .download(key);
+
+    if (error || !data) {
+      console.error("[lib/profile/download]", error);
+      return { blob: null, error: "Could not open your resume. Please try again." };
+    }
+
+    return { blob: new Blob([data], { type: "application/pdf" }), error: null };
+  } catch (err: unknown) {
+    console.error("[lib/profile/download]", err);
+    return { blob: null, error: "Could not open your resume. Please try again." };
   }
 }
 

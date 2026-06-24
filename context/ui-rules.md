@@ -152,7 +152,7 @@ padding: 8px 16px
 - Color always via token text classes (`text-accent`, `text-error`, `text-text-muted`, `text-text-primary`) — icons inherit `currentColor`, so a colored link/button colors its icon automatically. Never brand or raw hex.
 - Decorative icons always carry `aria-hidden="true"`.
 - **Brand-logo exception:** lucide dropped brand icons (no `Github`, no `Linkedin`). When a real brand mark is required, an inline `<svg>` is allowed — but still token-colored via `currentColor` (e.g. `text-linkedin`), never raw brand hex. The LinkedIn glyph in `ConnectedAccounts` is the one such case so far. Brand CTAs use the matching `Button` variant (`linkedin` → `--color-linkedin` tokens).
-- Icon ↔ usage map (built so far): nav Dashboard `LayoutGrid` · Find Jobs `Search` · Profile `User`; login pill `ShieldCheck`, Google `Globe`, GitHub `GitBranch`; CTA `Play` (filled); resume dropzone `CloudUpload`, Generate Resume `FileText`; select chevron `ChevronDown`; tag/role remove `X`; date `Calendar`; add role `Plus`; needs-attention `CircleAlert`; Connected Accounts → inline LinkedIn brand glyph.
+- Icon ↔ usage map (built so far): nav Dashboard `LayoutGrid` · Find Jobs `Search` · Profile `User`; login pill `ShieldCheck`, Google `Globe`, GitHub `GitBranch`; CTA `Play` (filled); resume dropzone `CloudUpload`, Generate Resume `FileText`, Save resume `Save`, View resume `ExternalLink`, Extract Profile from Resume `Sparkles`; select chevron `ChevronDown`; tag/role remove `X`; date `Calendar`; add role `Plus`; needs-attention `CircleAlert`; Connected Accounts → inline LinkedIn brand glyph.
 
 ---
 
