@@ -40,8 +40,9 @@ type Props = {
   // Open the stored resume in a new tab (authenticated download → object URL).
   onViewResume: () => void;
   viewingResume: boolean;
-  // Feature 07 entry point — inert placeholder for now.
+  // Extract profile fields from the resume (staged file or stored resume).
   onExtract: () => void;
+  extracting: boolean;
   // Parent-owned status line (save / view errors, auto-dismissed).
   status: ResumeStatus | null;
 };
@@ -56,8 +57,11 @@ export function ResumeUpload({
   onViewResume,
   viewingResume,
   onExtract,
+  extracting,
   status,
 }: Props): JSX.Element {
+  // Extraction works on a freshly-staged file or an already-saved resume.
+  const canExtract = Boolean(stagedFileName) || hasStoredResume;
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [fileError, setFileError] = useState<string | null>(null);
 
@@ -189,10 +193,10 @@ export function ResumeUpload({
             type="button"
             fullWidth
             onClick={onExtract}
-            disabled={!hasStoredResume}
+            disabled={!canExtract || extracting}
             icon={<Sparkles className="h-4 w-4" aria-hidden="true" />}
           >
-            Extract Profile from Resume
+            {extracting ? "Extracting…" : "Extract Profile from Resume"}
           </Button>
           <Button
             variant="primary"

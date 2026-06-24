@@ -1,21 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState, type JSX } from "react";
-import { CircleAlert, Plus } from "lucide-react";
+import { CircleAlert } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { AuthSpinner } from "@/components/auth/AuthSpinner";
 import { CompletionIndicator } from "@/components/profile/CompletionIndicator";
 import { ConnectedAccounts } from "@/components/profile/ConnectedAccounts";
 import { ResumeUpload, type ResumeStatus } from "@/components/profile/ResumeUpload";
+import { ResumeExtractReview } from "@/components/profile/ResumeExtractReview";
+import { EntrySection } from "@/components/profile/EntrySection";
+import { RoleFields } from "@/components/profile/RoleFields";
+import { ProjectFields } from "@/components/profile/ProjectFields";
+import { EducationFields } from "@/components/profile/EducationFields";
 import { Field } from "@/components/profile/Field";
 import { PhoneField } from "@/components/profile/PhoneField";
 import { SelectField } from "@/components/profile/SelectField";
 import { TagInput } from "@/components/profile/TagInput";
-import { WorkExperienceCard } from "@/components/profile/WorkExperienceCard";
-import { WorkExperienceModal } from "@/components/profile/WorkExperienceModal";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Combobox } from "@/components/ui/Combobox";
+import { Modal } from "@/components/ui/Modal";
 import { MultiSelect } from "@/components/ui/MultiSelect";
 import { trackProfileCompleted } from "@/lib/analytics";
 import {
@@ -26,22 +29,65 @@ import {
   WORK_AUTHORIZATION_OPTIONS,
 } from "@/lib/options";
 import {
+  MAX_EDUCATION,
+  MAX_LEADERSHIP,
+  MAX_PROJECTS,
   MAX_ROLES,
+  type ExtractableKey,
   computeCompletion,
   downloadResume,
+  emptyEducation,
+  emptyLeadership,
   emptyProfile,
+  emptyProject,
+  emptyRole,
+  extractProfileFromResume,
+  extractedKeys,
+  isProfileEmpty,
   loadProfile,
+  mergeExtractedProfile,
   saveProfile,
 } from "@/lib/profile";
-import { US_UNIVERSITIES } from "@/lib/universities";
-import type { Education, ProfileFormState, WorkExperience } from "@/types";
+import type {
+  Education,
+  ExtractedProfile,
+  Leadership,
+  Project,
+  ProfileFormState,
+  WorkExperience,
+} from "@/types";
 
-function isEducationComplete(education: Education): boolean {
+// "January 2022" → "Jan 2022" for compact card display.
+function shortenMonth(value: string): string {
+  const [month, year] = value.trim().split(/\s+/);
+  return month && year ? `${month.slice(0, 3)} ${year}` : value;
+}
+
+function dateRange(item: {
+  startDate: string;
+  endDate: string;
+  current: boolean;
+}): string {
+  const start = item.startDate ? shortenMonth(item.startDate) : "";
+  const end = item.current
+    ? "Present"
+    : item.endDate
+      ? shortenMonth(item.endDate)
+      : "";
+  if (start && end) return `${start} – ${end}`;
+  return start || end || "";
+}
+
+function degreeLabel(value: string): string {
+  return DEGREE_OPTIONS.find((o) => o.value === value)?.label ?? value;
+}
+
+function isEducationEntryComplete(entry: Education): boolean {
   return Boolean(
-    education.degree &&
-      education.field.trim() &&
-      education.institution.trim() &&
-      education.graduationYear.trim(),
+    entry.degree &&
+      entry.field.trim() &&
+      entry.institution.trim() &&
+      entry.graduationYear.trim(),
   );
 }
 
@@ -57,13 +103,18 @@ export function ProfileForm(): JSX.Element {
   const [existingResumeKey, setExistingResumeKey] = useState<string | null>(null);
   const [savingResume, setSavingResume] = useState<boolean>(false);
   const [viewingResume, setViewingResume] = useState<boolean>(false);
+  const [extracting, setExtracting] = useState<boolean>(false);
+  // Whether a resume has already been extracted this session — guards a costly
+  // accidental re-extract behind a confirmation.
+  const [hasExtracted, setHasExtracted] = useState<boolean>(false);
+  const [confirmReExtract, setConfirmReExtract] = useState<boolean>(false);
+  // Extracted profile awaiting per-field review (non-empty profiles only).
+  const [extractReview, setExtractReview] = useState<ExtractedProfile | null>(null);
   const [resumeStatus, setResumeStatus] = useState<ResumeStatus | null>(null);
   // Original filename of a resume saved this session (lost across reloads).
   const [savedFileName, setSavedFileName] = useState<string | null>(null);
   // Snapshot of the last-persisted form, for the "no changes to save" guard.
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string | null>(null);
-  const [modalOpen, setModalOpen] = useState<boolean>(false);
-  const [editingRole, setEditingRole] = useState<WorkExperience | null>(null);
   const completedFired = useRef<boolean>(false);
 
   useEffect(() => {
@@ -116,49 +167,6 @@ export function ProfileForm(): JSX.Element {
       ...prev,
       skills: prev.skills.filter((item) => item !== tag),
     }));
-
-  const setEducation = (partial: Partial<Education>): void =>
-    setForm((prev) => ({ ...prev, education: { ...prev.education, ...partial } }));
-
-  const upsertRole = (role: WorkExperience): void => {
-    setForm((prev) => {
-      const exists = prev.workExperience.some((r) => r.id === role.id);
-      if (exists) {
-        return {
-          ...prev,
-          workExperience: prev.workExperience.map((r) =>
-            r.id === role.id ? role : r,
-          ),
-        };
-      }
-      if (prev.workExperience.length >= MAX_ROLES) return prev;
-      return { ...prev, workExperience: [...prev.workExperience, role] };
-    });
-    setModalOpen(false);
-  };
-
-  const deleteRole = async (id: string): Promise<void> => {
-    if (!user) return;
-    const next: ProfileFormState = {
-      ...form,
-      workExperience: form.workExperience.filter((role) => role.id !== id),
-    };
-    setForm(next);
-    setSaving(true);
-    setProfileStatus(null);
-    const result = await saveProfile(user.id, next, { existingResumeKey });
-    if (result.success) {
-      setExistingResumeKey(result.resumeKey);
-      setLastSavedSnapshot(JSON.stringify(next));
-      setProfileStatus({ text: "Profile saved.", tone: "success" });
-    } else {
-      setProfileStatus({
-        text: result.error ?? "Could not save your profile.",
-        tone: "error",
-      });
-    }
-    setSaving(false);
-  };
 
   // Dirty when the form differs from the last save, or a resume is staged.
   const isDirty =
@@ -253,12 +261,75 @@ export function ProfileForm(): JSX.Element {
     setViewingResume(false);
   };
 
-  // Feature 07 entry point — inert until extraction logic lands.
+  // Guard the (costly) extraction behind a confirmation once it's already run.
   const handleExtract = (): void => {
-    setResumeStatus({
-      text: "Resume extraction is coming in the next update.",
-      tone: "info",
+    if (extracting) return;
+    if (hasExtracted) {
+      setConfirmReExtract(true);
+      return;
+    }
+    void runExtraction();
+  };
+
+  // Read the resume (staged file or stored PDF), structure it with GPT-4o, then
+  // either populate an empty profile directly or open the per-field review.
+  const runExtraction = async (): Promise<void> => {
+    if (!stagedResume && !existingResumeKey) return;
+    setConfirmReExtract(false);
+    setExtracting(true);
+    setResumeStatus(null);
+
+    const { data, error } = await extractProfileFromResume({
+      file: stagedResume,
+      key: existingResumeKey,
     });
+
+    if (!data) {
+      setResumeStatus({
+        text: error ?? "Could not extract your resume.",
+        tone: "error",
+      });
+      setExtracting(false);
+      return;
+    }
+
+    const keys = extractedKeys(data);
+    if (keys.length === 0) {
+      setResumeStatus({
+        text: "We couldn’t find profile details in this resume.",
+        tone: "info",
+      });
+      setExtracting(false);
+      return;
+    }
+
+    // A resume was successfully read — re-runs now ask for confirmation first.
+    setHasExtracted(true);
+
+    if (isProfileEmpty(form)) {
+      // Nothing to overwrite — populate the form directly, no review needed.
+      setForm(mergeExtractedProfile(form, data, keys));
+      setResumeStatus({
+        text: "Profile filled from your resume. Review and save.",
+        tone: "success",
+      });
+    } else {
+      // Existing data — let the user pick which fields to overwrite.
+      setExtractReview(data);
+    }
+    setExtracting(false);
+  };
+
+  // Apply the fields the user accepted in the review modal, then close it.
+  const handleApplyExtract = (acceptedKeys: ExtractableKey[]): void => {
+    if (extractReview && acceptedKeys.length > 0) {
+      setForm(mergeExtractedProfile(form, extractReview, acceptedKeys));
+      setResumeStatus({
+        text: "Profile updated from your resume. Review and save.",
+        tone: "success",
+      });
+    }
+    setExtractReview(null);
   };
 
   const { percent, missing } = computeCompletion(form);
@@ -278,8 +349,8 @@ export function ProfileForm(): JSX.Element {
         ? "Add at least one role with a company and job title."
         : undefined,
     education:
-      showErrors && !isEducationComplete(form.education)
-        ? "Add your degree, field of study, institution, and graduation year."
+      showErrors && !form.education.some(isEducationEntryComplete)
+        ? "Add at least one entry with degree, field of study, institution, and graduation year."
         : undefined,
   };
 
@@ -332,6 +403,7 @@ export function ProfileForm(): JSX.Element {
         onViewResume={() => void handleViewResume()}
         viewingResume={viewingResume}
         onExtract={handleExtract}
+        extracting={extracting}
         status={resumeStatus}
       />
 
@@ -445,89 +517,127 @@ export function ProfileForm(): JSX.Element {
           </div>
 
           <div className="flex flex-col gap-4 py-8">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-text-primary">
-                Work Experience
-              </h3>
-              {form.workExperience.length < MAX_ROLES ? (
-                <Button
-                  variant="link"
-                  type="button"
-                  onClick={() => {
-                    setEditingRole(null);
-                    setModalOpen(true);
-                  }}
-                  icon={<Plus className="h-4 w-4" aria-hidden="true" />}
-                >
-                  Add role
-                </Button>
-              ) : null}
-            </div>
-            {form.workExperience.length === 0 ? (
-              <p className="text-sm text-text-muted">
-                No roles added yet. Use “Add role” to add up to {MAX_ROLES}.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {form.workExperience.map((role) => (
-                  <WorkExperienceCard
-                    key={role.id}
-                    role={role}
-                    deleting={saving}
-                    onEdit={() => {
-                      setEditingRole(role);
-                      setModalOpen(true);
-                    }}
-                    onDelete={() => void deleteRole(role.id)}
-                  />
-                ))}
-              </div>
-            )}
-            {errors.workExperience ? (
-              <p role="alert" className="text-xs text-error">
-                {errors.workExperience}
-              </p>
-            ) : null}
+            <EntrySection<WorkExperience>
+              title="Work Experience"
+              noun="role"
+              items={form.workExperience}
+              max={MAX_ROLES}
+              onChange={(next) => set("workExperience", next)}
+              busy={saving}
+              emptyHint={`No roles added yet. Add up to ${MAX_ROLES}.`}
+              error={errors.workExperience}
+              makeEmpty={emptyRole}
+              canSave={(d) => Boolean(d.company.trim() && d.title.trim())}
+              invalidHint="Company name and job title are required."
+              card={(r) => ({
+                title: r.title || "Untitled role",
+                subtitle: r.company || undefined,
+                meta: dateRange(r),
+              })}
+              renderForm={(draft, setDraft) => (
+                <RoleFields
+                  value={draft}
+                  onChange={setDraft}
+                  primaryKey="company"
+                  primaryLabel="Company Name"
+                  primaryPlaceholder="E.g. Vercel"
+                  secondaryKey="title"
+                  secondaryLabel="Job Title"
+                  secondaryPlaceholder="E.g. Frontend Engineer"
+                  bulletsLabel="Key Responsibilities"
+                  bulletsPlaceholder="Describe your impact, ownership, and notable results in this role."
+                  currentLabel="Currently working here"
+                />
+              )}
+            />
           </div>
 
           <div className="flex flex-col gap-4 py-8">
-            <h3 className="text-sm font-semibold text-text-primary">
-              Education
-            </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <SelectField
-                label="Highest Degree"
-                value={form.education.degree}
-                onChange={(value) => setEducation({ degree: value })}
-                options={DEGREE_OPTIONS}
-              />
-              <Field
-                label="Field of Study"
-                value={form.education.field}
-                onChange={(value) => setEducation({ field: value })}
-                placeholder="E.g. Computer Science"
-              />
-              <Combobox
-                label="Institution Name"
-                value={form.education.institution}
-                onChange={(value) => setEducation({ institution: value })}
-                options={US_UNIVERSITIES}
-                placeholder="Search universities…"
-                allowOther
-                otherHelperText="For a university outside the U.S., enter it manually."
-              />
-              <Field
-                label="Graduation Year"
-                value={form.education.graduationYear}
-                onChange={(value) => setEducation({ graduationYear: value })}
-                placeholder="YYYY"
-              />
-            </div>
-            {errors.education ? (
-              <p role="alert" className="text-xs text-error">
-                {errors.education}
-              </p>
-            ) : null}
+            <EntrySection<Education>
+              title="Education"
+              noun="education"
+              items={form.education}
+              max={MAX_EDUCATION}
+              onChange={(next) => set("education", next)}
+              busy={saving}
+              emptyHint={`No education added yet. Add up to ${MAX_EDUCATION}.`}
+              error={errors.education}
+              makeEmpty={emptyEducation}
+              canSave={(d) =>
+                Boolean(
+                  d.field.trim() && d.institution.trim() && d.graduationYear.trim(),
+                )
+              }
+              invalidHint="Field of study, institution, and graduation year are required."
+              card={(e) => ({
+                title:
+                  [degreeLabel(e.degree), e.field].filter(Boolean).join(", ") ||
+                  "Education",
+                subtitle: e.institution || undefined,
+                meta: e.graduationYear || undefined,
+              })}
+              renderForm={(draft, setDraft) => (
+                <EducationFields value={draft} onChange={setDraft} />
+              )}
+            />
+          </div>
+
+          <div className="flex flex-col gap-4 py-8">
+            <EntrySection<Project>
+              title="Projects (Optional)"
+              noun="project"
+              items={form.projects}
+              max={MAX_PROJECTS}
+              onChange={(next) => set("projects", next)}
+              busy={saving}
+              emptyHint={`No projects added yet. Add up to ${MAX_PROJECTS}.`}
+              makeEmpty={emptyProject}
+              canSave={(d) => Boolean(d.name.trim())}
+              invalidHint="A project name is required."
+              card={(p) => ({
+                title: p.name || "Untitled project",
+                subtitle: p.technologies || undefined,
+                meta: p.link || undefined,
+              })}
+              renderForm={(draft, setDraft) => (
+                <ProjectFields value={draft} onChange={setDraft} />
+              )}
+            />
+          </div>
+
+          <div className="flex flex-col gap-4 py-8">
+            <EntrySection<Leadership>
+              title="Leadership & Volunteering (Optional)"
+              noun="entry"
+              items={form.leadership}
+              max={MAX_LEADERSHIP}
+              onChange={(next) => set("leadership", next)}
+              busy={saving}
+              emptyHint={`No entries added yet. Add up to ${MAX_LEADERSHIP}.`}
+              makeEmpty={emptyLeadership}
+              canSave={(d) => Boolean(d.organization.trim() && d.role.trim())}
+              invalidHint="Organization and role are required."
+              card={(l) => ({
+                title: l.role || "Untitled",
+                subtitle: l.organization || undefined,
+                meta: dateRange(l),
+              })}
+              renderForm={(draft, setDraft) => (
+                <RoleFields
+                  value={draft}
+                  onChange={setDraft}
+                  primaryKey="organization"
+                  primaryLabel="Organization"
+                  primaryPlaceholder="E.g. Habitat for Humanity"
+                  secondaryKey="role"
+                  secondaryLabel="Role"
+                  secondaryPlaceholder="E.g. Volunteer Lead"
+                  bulletsLabel="Key Contributions"
+                  bulletsPlaceholder="Describe what you led, organized, or contributed."
+                  currentLabel="Currently active"
+                />
+              )}
+            />
           </div>
 
           <div className="flex flex-col gap-4 pt-8">
@@ -591,12 +701,48 @@ export function ProfileForm(): JSX.Element {
         ) : null}
       </div>
 
-      {modalOpen ? (
-        <WorkExperienceModal
-          initial={editingRole}
-          onClose={() => setModalOpen(false)}
-          onSave={upsertRole}
+      {extractReview ? (
+        <ResumeExtractReview
+          current={form}
+          extracted={extractReview}
+          onCancel={() => setExtractReview(null)}
+          onConfirm={handleApplyExtract}
         />
+      ) : null}
+
+      {confirmReExtract ? (
+        <Modal
+          open
+          onClose={() => setConfirmReExtract(false)}
+          title="Extract again?"
+        >
+          <div className="flex flex-col gap-5">
+            <p className="text-sm text-text-secondary">
+              You’ve already extracted details from your resume. Extracting
+              again will re-read it and
+              {isProfileEmpty(form)
+                ? " refill your profile fields."
+                : " let you re-pick which fields to overwrite."}{" "}
+              Any edits you’ve made since may be replaced.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                variant="secondary"
+                type="button"
+                onClick={() => setConfirmReExtract(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                type="button"
+                onClick={() => void runExtraction()}
+              >
+                Extract again
+              </Button>
+            </div>
+          </div>
+        </Modal>
       ) : null}
     </div>
   );

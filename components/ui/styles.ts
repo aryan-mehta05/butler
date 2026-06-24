@@ -1,6 +1,7 @@
 // Shared class strings for the in-app form system. Field, SelectField,
-// TagInput, and WorkExperienceItem all render the same input/label look —
-// keep that single source here so the styling never drifts between them.
+// TagInput, and the entry form bodies (RoleFields/ProjectFields/EducationFields)
+// all render the same input/label look — keep that single source here so the
+// styling never drifts between them.
 
 export const labelClass =
   "text-xs font-medium uppercase tracking-wide text-text-secondary";

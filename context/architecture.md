@@ -88,7 +88,9 @@
 │   │   ├── ProfileForm.tsx
 │   │   ├── ConnectedAccounts.tsx          → LinkedIn connect card (UI; integration is Phase 6)
 │   │   ├── ResumeUpload.tsx
-│   │   ├── ResumePreview.tsx
+│   │   ├── ResumeExtractReview.tsx         → per-field extraction review modal (07)
+│   │   ├── EntrySection.tsx / EntryCard.tsx / EntryModal.tsx → generic repeated-entry system (07b)
+│   │   ├── RoleFields.tsx / ProjectFields.tsx / EducationFields.tsx → entry form bodies (07b)
 │   │   └── CompletionIndicator.tsx
 │   ├── find-jobs/
 │   │   ├── SearchControls.tsx
@@ -104,6 +106,8 @@
 ├── lib/
 │   ├── insforge-client.ts                 → InsForge browser client instance
 │   ├── insforge-server.ts                 → InsForge server client
+│   ├── openai.ts                           → Shared OpenAI client (gpt-4o) — server-only
+│   ├── resume-extractor.ts                 → Resume PDF → text (pdf-parse v2) → GPT-4o → ExtractedProfile (server-only)
 │   ├── browserbase.ts                     → Browserbase session creation + management
 │   ├── stagehand.ts                       → Stagehand initialisation with Browserbase session
 │   ├── adzuna.ts                          → Adzuna API client
@@ -220,7 +224,9 @@ URL saved to profiles table
 | skills              | text[]      | Array of skill tags                          |
 | industries          | text[]      | Industries worked in                         |
 | work_experience     | jsonb       | Array of up to 3 roles                       |
-| education           | jsonb       | Degree, field, institution, year             |
+| education           | jsonb       | **Array** of education entries (07b: was a single object) — degree, field, institution, year, highlights |
+| projects            | jsonb       | Array of projects (07b) — name, technologies, link, bullets |
+| leadership          | jsonb       | Array of leadership/volunteering entries (07b) — org, role, dates, bullets |
 | job_titles_seeking  | text[]      | Roles they want                              |
 | remote_preference   | text        | remote / onsite / hybrid / any               |
 | preferred_locations | text[]      | Optional preferred locations                 |
@@ -323,6 +329,8 @@ Before building auth, or any feature that gates routes / reads the session on th
 - **Yes** (e.g. true SSR-gated routes, server data fetching without threading the access token, or adding email/password sign-in) → migrate to **server-owned cookies** using the steps below.
 
 > **Feature-06 outcome (evaluated + deferred).** Feature 06 needed user-scoped writes and the migration was attempted, then **reversed after reading the installed `@insforge/sdk@1.4.0` source**: for our **browser OAuth (PKCE)** flow the migration can't cleanly capture a session on our domain — the browser client **auto-exchanges** `insforge_code` in its constructor (unconditional, single-use), the exchange leaves the **refresh token as an httpOnly cookie on InsForge's domain** (never ours), and `insforge.auth` exposes **no public token accessor**. So there's no verifiable way (without a deeper, live-tested solution) to hand a token/cookie to our server for OAuth users. **Decision: keep client-session; do user-scoped reads/writes on the authenticated browser client** (via `lib/<feature>.ts` data modules, e.g. `lib/profile.ts`). The migration remains the right answer for **Phase-3 agent API-route writes** (genuinely server-side) and is revisitable as a dedicated spike — the SDK *does* ship `@insforge/sdk/ssr` (`createServerClient`/`createBrowserClient`/`createRefreshAuthRouter`/`updateSession`/`setAuthCookies`); the open problem is purely the OAuth→our-domain handoff.
+
+> **Feature-07 reconfirmation (no public token getter).** Re-verified against `@insforge/sdk@1.4.0` types: `InsForgeClient` exposes only `setAccessToken(token)` (a **setter**) + `getHttpClient()`; `Auth`, `Realtime`, and `HttpClient` all hold `tokenManager`/`userToken` **private**. `TokenManager.getAccessToken()` is public but its instance is never surfaced. So a client can set a token but can't *read* the live one to forward to our server — the OAuth→our-domain handoff remains the blocker. **Consequence:** feature 07's resume-extraction route can't read Storage server-side, so the **client POSTs the PDF bytes** to a stateless route instead. That route is **unauthenticated** (client-session has no server token; `AuthGuard` is client-only) — safe for *data* (it reads no stored data, only bytes the caller already holds) but an open *cost* surface, mitigated by strict input caps. **Route auth** (this route + the Phase-3 agent routes) is the additional driver for the server-cookie migration.
 
 ### Migrating to server-owned cookies (future, only if the checkpoint says yes)
 

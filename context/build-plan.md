@@ -136,9 +136,11 @@ Hardening of the resume flow before extraction (07 reads the uploaded resume).
 
 ---
 
-### 07 AI Profile Extraction from Resume
+### 07 AI Profile Extraction from Resume ✅ Built (2026-06-23)
 
 Extract from Resume button — GPT-4o reads uploaded PDF and auto-fills profile form fields.
+
+> **As built:** client POSTs the PDF **bytes** (FormData) to a stateless `app/api/resume/extract/route.ts` (`runtime="nodejs"`) — the client-session gap means the route can't read Storage itself (no public token getter in the SDK), and the staged-unsaved case has no Storage object anyway. Route runs `pdf-parse` v2 + GPT-4o (`lib/resume-extractor.ts` + `lib/openai.ts`), coerces/validates the JSON server-side, returns it. Extract is enabled on a **stored OR freshly-staged** resume. **Empty profile → populate directly; non-empty → per-field review modal** (`ResumeExtractReview`) where the user accepts/rejects each field (chosen over a single overwrite confirm). Route hardened with PDF-only + ≤5MB + text-truncation + bounded `max_tokens`; it's unauthenticated (cost surface, not a data surface) — route auth deferred to the Phase-3 server-cookie migration. See `progress-tracker.md` for full decisions.
 
 **UI:**
 
@@ -159,9 +161,27 @@ Extract from Resume button — GPT-4o reads uploaded PDF and auto-fills profile 
 
 ---
 
+### 07b Profile Sections — Projects, Leadership & Multi-Entry Education ✅ Built (2026-06-24)
+
+Pulled forward from Phase 8 so resume generation (08) has structured, multi-point data to toggle. Adds three sections that **mirror work experience** (jsonb arrays of entries, each with newline-separated bullets):
+
+- **Education → array** (was a single object): multiple degrees, each with degree/field/institution/graduationYear + optional `highlights` bullets (GPA, honors, coursework). DB migrated (object → array, `id`+`highlights` added, default `'[]'`). Stays a **required** completion item (≥1 complete entry).
+- **Projects** (new `projects jsonb`): name, technologies (comma-separated matching signal), optional link, bullet description. Optional. Cap 4.
+- **Leadership/Volunteering** (new `leadership jsonb`): organization, role, dates, current, bullets. Optional. Cap 3.
+
+Extraction (07) now fills all three (prompt + server-side coercion extended; `max_tokens` raised to 4000 so rich resumes don't truncate). UI generalized into a shared **EntrySection** (card list + add/edit modal) used by all four repeated sections; the old `WorkExperience{Item,Card,Modal}` were replaced. Delete is now **local** for every section (the dirty banner + Save Profile persist) — work-experience delete no longer persists immediately, for consistency. See `progress-tracker.md` for full decisions.
+
+> Professional summary (a single `text` field) was the one originally-discussed addition **left for Phase 8** (no multi-entry shape; 08 can add it when needed). The profile-page IA/clutter restructure also stays in Phase 8.
+
+---
+
 ### 08 Resume PDF Generation from Profile
 
 Generate a clean professional PDF resume from current profile data using GPT-4o.
+
+> **Guardrail (read-broadly):** the GPT prompt here must serialize the **whole profile** (all sections, incl. 07b's projects / leadership / multi-entry education and any future fields like a professional summary), not cherry-pick today's columns — so new profile fields flow into generation with no rework. Same guardrail applies to the matcher (10) and research (13); build one shared profile→prompt serializer. See memory `agents-read-profile-broadly`.
+>
+> **UX direction (user, 2026-06-24):** reuse the feature-07 **review-modal pattern as a section-toggle** — let the user pick which profile sections (each work/education/project/leadership entry, summary, etc.) go into the generated resume, and verify everything **still fits on a single page** when all toggles are on. The 07b multi-point sections were pulled forward specifically so this toggle UX has structured data to work with.
 
 **Logic:**
 
@@ -540,6 +560,8 @@ Use the connected account to help apply across job types.
 ## Phase 8 — Profile Overview Page (Future — final)
 
 **Why last:** this is a presentation/"profile home" layer that surfaces *everything* — saved profile data, resume, attached links, and LinkedIn connected status (Phase 6) — so it benefits from all prior features being in place. Pure UX; no new pipeline.
+
+> **Deferred here (decided 2026-06-24):** the **profile-page clutter / information-architecture restructure** (the form is long and gets longer with 07b's new sections) lives in this phase — `/profile` → read-only overview, form → `/profile/edit` with **sectioned/accordion navigation** (progressive disclosure, one section expanded at a time). Also deferred here: a **professional summary** field (a small `text` column; the only one of the originally-discussed additions NOT pulled forward, since it has no multi-entry shape and resume-gen 08 can add it when needed), plus multi-profile and multi-resume. **NOT deferred:** projects, leadership/volunteering, and education-as-array were pulled forward to **feature 07b** (built early so resume-gen 08 has structured multi-point data to toggle).
 
 ### 26 Profile Overview Page
 

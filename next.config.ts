@@ -5,6 +5,11 @@ const posthogHost =
 const posthogAssetsHost = posthogHost.replace("us.i.", "us-assets.i.");
 
 const nextConfig: NextConfig = {
+  // pdf-parse (and its pdfjs-dist dependency) read worker/font assets from disk
+  // at runtime — keep them as external CommonJS so the server bundle resolves
+  // them from node_modules instead of trying to bundle them. Used by the
+  // resume-extraction route (feature 07).
+  serverExternalPackages: ["pdf-parse", "pdfjs-dist"],
   async rewrites() {
     return [
       {

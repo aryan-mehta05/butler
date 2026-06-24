@@ -99,14 +99,14 @@ export function MultiSelect({
           {selected.map((item) => (
             <span
               key={item}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1 text-xs font-medium text-text-dark"
+              className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-muted px-3 py-1 text-xs font-medium text-accent"
             >
               {item}
               <button
                 type="button"
                 onClick={() => remove(item)}
                 aria-label={`Remove ${item}`}
-                className="text-text-muted transition-colors hover:text-text-primary"
+                className="text-accent/70 transition-colors hover:text-accent"
               >
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>

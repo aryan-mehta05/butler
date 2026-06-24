@@ -520,12 +520,12 @@ const response = await openai.chat.completions.create({
 
 **Check first:** Check AGENTS.md for an installed OpenAI skill. The skill will have the latest API patterns and model capabilities.
 
+> **Client lives in `lib/openai.ts` (feature 07)** — `export const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })` + `export const GPT_MODEL = "gpt-4o"`. Server-only; import it rather than `new OpenAI(...)` inline. This is OpenAI **direct** (architecture mandate) — not the InsForge/OpenRouter `baseURL` from AGENTS.md's BaaS boilerplate.
+
 ### Structured JSON Response
 
 ```typescript
-import OpenAI from "openai";
-
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! });
+import { GPT_MODEL, openai } from "@/lib/openai";
 
 const response = await openai.chat.completions.create({
   model: "gpt-4o",
@@ -674,31 +674,64 @@ Only use these — others are silently ignored:
 
 **Check first:** Check AGENTS.md for an installed pdf-parse skill.
 
-### Extract Text from Uploaded Resume
+> **Correction (feature 07): the installed package is `pdf-parse@2.x`, NOT the classic v1.** The v1 `import pdf from "pdf-parse"; await pdf(buffer)` callable AND the `pdf-parse/lib/pdf-parse.js` debug-import workaround are **wrong for this version** — v2 has neither bug nor that path. v2 is a **class** built on `pdfjs-dist`. Do **not** install `@types/pdf-parse` — it's the v1 stub and conflicts; v2 ships its own types.
+>
+> **Next.js:** `pdf-parse` (via `pdfjs-dist`) reads worker/font assets at runtime, so it must be external — `serverExternalPackages: ["pdf-parse", "pdfjs-dist"]` in `next.config.ts`. It is **Node-only** — the route must be `export const runtime = "nodejs"` (not edge).
+
+### Extract Text from a PDF Buffer (v2 API)
 
 ```typescript
-import pdf from "pdf-parse";
+import { PDFParse } from "pdf-parse";
 
-// In API route handling resume upload
-export async function POST(req: NextRequest) {
-  const formData = await req.formData();
-  const file = formData.get("resume") as File;
-  const arrayBuffer = await file.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
+const parser = new PDFParse({ data: new Uint8Array(buffer) }); // Buffer/Uint8Array
+try {
+  const result = await parser.getText();
+  const text = result.text; // raw text (includes "-- N of M --" page markers)
+} finally {
+  await parser.destroy(); // always release the pdfjs document
+}
+```
 
-  const pdfData = await pdf(buffer);
-  const extractedText = pdfData.text; // raw text content
+`lib/resume-extractor.ts` (server-only, feature 07) wraps this: parse → guard empty/short text → GPT-4o → server-side coerce/validate into `ExtractedProfile`.
 
-  // Send to GPT-4o for structured extraction
+**Rules:**
+
+- Server-side only — `import "server-only"` at the top of the module; never import in a client component
+- v2 is `new PDFParse({ data }).getText()` → `{ text }` then `destroy()` — never the v1 `pdf(buffer)` call
+- Always handle parse errors — image-only/scanned PDFs return little or no text
+- If extracted text is empty or very short — return: "Could not extract text from this PDF. Please try a different file."
+
+### Resume Extraction Route Pattern (client-session)
+
+Under client-session auth the extract route can't read Storage itself (no server-readable token — see InsForge → Storage). So the **client sends the PDF bytes**; the route is stateless (bytes in → JSON out, no DB/token):
+
+```typescript
+// Client (lib/profile.ts) — staged File directly, or stored resume via download(key)
+const blob = stagedFile ?? (await downloadResume(key)).blob;
+const body = new FormData();
+body.append("resume", blob, "resume.pdf");
+const { data, error } = await fetch("/api/resume/extract", {
+  method: "POST",
+  body,
+}).then((r) => r.json());
+```
+
+```typescript
+// Route (app/api/resume/extract/route.ts)
+export const runtime = "nodejs";
+export async function POST(request: Request) {
+  const form = await request.formData();
+  const file = form.get("resume");
+  // validate: instanceof File, type === "application/pdf", 0 < size <= 5MB
+  const buffer = Buffer.from(await (file as File).arrayBuffer());
+  return Response.json(await extractProfileFromPdf(buffer));
 }
 ```
 
 **Rules:**
 
-- Server-side only — never import in client components
-- `pdfData.text` is raw unformatted text — GPT-4o handles the structure extraction
-- Always handle parse errors — some PDFs are image-based and return empty text
-- If `pdfData.text` is empty or very short — return error to user: "Could not extract text from this PDF. Please try a different file."
+- The route is **unauthenticated** (client-session has no server token; `AuthGuard` is client-only). It exposes **no stored data** — it only processes bytes the caller already holds — so the risk is **cost/abuse, not data**. Bound it: PDF-only, ≤5MB, truncate text (~15k chars), cap GPT `max_tokens`. Proper route auth waits on the Phase-3 server-cookie migration.
+- Coerce/validate the model's JSON **server-side** before returning — drop invalid enum values (against `lib/options`), filter unknown industries, cap roles — so the client only merges trusted values.
 
 ---
 

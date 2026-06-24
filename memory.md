@@ -1,50 +1,61 @@
-# Memory — Feature 06c (Resume Persistence, Save UX & Preview) + carried-forward profile context
+# Memory — Features 07 + 07b (AI Profile Extraction + Projects/Leadership/Multi-Education)
 
-Last updated: 2026-06-23
+Last updated: 2026-06-24
 
-## What was built (this session — feature 06c, before 07)
+## What was built
 
-Hardened the resume flow on `/profile` before feature 07 (AI extraction) reads the uploaded resume. All client-side; `tsc`/`eslint`/`next build` clean. Files: `lib/profile.ts`, `components/profile/ResumeUpload.tsx`, `components/profile/ProfileForm.tsx`.
+**Feature 07 — AI Profile Extraction from Resume** (user-verified working):
+- `lib/openai.ts` — shared OpenAI client (`openai`, `GPT_MODEL = "gpt-4o"`), server-only. OpenAI **direct** (architecture mandate), `OPENAI_API_KEY` already in `.env.local`. NOT the InsForge/OpenRouter boilerplate.
+- `lib/resume-extractor.ts` (server-only, `import "server-only"`) — `extractProfileFromPdf(buffer)`: pdf-parse v2 → text → GPT-4o (`json_object`, temp 0.3, `max_tokens` now **4000**) → server-side coerced/validated `ExtractedProfile`.
+- `app/api/resume/extract/route.ts` — `runtime = "nodejs"`, stateless: FormData PDF bytes in → JSON out. Hardened (PDF-only, ≤5MB, text truncated 15k, bounded tokens).
+- `lib/profile.ts` — added `extractProfileFromResume({file,key})` (client → FormData POST), `mergeExtractedProfile`, `isProfileEmpty`, `EXTRACTABLE_KEYS`, `extractedKeys`.
+- `components/profile/ResumeExtractReview.tsx` — per-field review modal (`Modal size="lg"`), current→extracted diff with accept toggles.
+- Wired `ResumeUpload` Extract button (enabled on stored OR freshly-staged resume; `extracting` state) + `ProfileForm` handleExtract/review/re-extract-confirm.
+- Refinements: bullets preserved verbatim (no summarizing); review modal widened (`Modal` gained `size` prop md/lg); re-extract idempotency confirm modal; all skills extracted (no cap); skills+industries pills now accent-toned (`border-accent/30 bg-accent-muted text-accent`).
 
-- **Persistence fix — store the storage KEY, not the `url`.** `saveProfile` now writes the deterministic path `{user_id}/resume.pdf` into `profiles.resume_pdf_url` (column name kept; it holds a **key**). Existence/label/preview all key off it. **Verified against live DB:** the bucket is private and the old code persisted a fragile 158-char `…/objects/{id}%2Fresume.pdf?v=<hash>` URL (unusable as a link). Migrated the one existing dev row URL→key via `run-raw-sql` (`resume_pdf_url = id || '/resume.pdf'`).
-- **`downloadResume(key)`** added to `lib/profile.ts` — authenticated `storage.download()` → `new Blob([data], {type:"application/pdf"})`. `ProfileForm.handleViewResume` makes an object URL, `window.open(_,"_blank","noopener,noreferrer")`, revokes after 60s.
-- **Resume card UX:** dedicated **Save resume** button (shows only while a file is staged-but-unsaved; persists immediately via the same `saveProfile` upsert the delete-role flow uses). **View affordance = the stored resume rendered as a blue clickable link** in the dropzone (`text-info-dark` + `ExternalLink`), label = session filename or "View your uploaded resume (PDF)". Empty-state placeholder = "Upload your resume (PDF)". **Extract Profile from Resume** + **Generate Resume from Profile** are equal half-width buttons (`grid grid-cols-2`, `fullWidth`) under a center-aligned prompt. Extract is **inert**, `disabled={!hasStoredResume}` — feature 07's entry point.
-- **Status/messaging:** parent-owned `ResumeStatus {text,tone}`. **Idempotent + error messages are red; success green; info neutral.** All status lines **auto-dismiss after 5s** (notification-style); per-field required-field errors persist separately.
-- **Unsaved-changes UX:** `ProfileForm` tracks `isDirty` (`JSON.stringify(form) !== lastSavedSnapshot || stagedResume !== null`). A red banner ("You have unsaved changes." + **Save changes** button) shows at the top whenever dirty. Bottom button states: "Saving…" / "Save Profile" (dirty) / "Saved" (clean, disabled).
-- **Spelling unified** to English "resume"/"Resume" across UI + docs.
-- Docs updated: `build-plan.md` (added 06c, trimmed 07's button note + feature 26 view/download), `progress-tracker.md`, `library-docs.md` (Storage: store key not url + `download()` preview pattern), `ui-rules.md` (icons), `ui-registry.md` (imprinted the patterns).
+**Feature 07b — Projects, Leadership & Multi-Entry Education** (user-verified working):
+- **DB migrated** (`run-raw-sql`): `profiles.education` jsonb object → **array** (existing row wrapped, `id`+`highlights` added, default `'{}'`→`'[]'`); new `projects jsonb NOT NULL DEFAULT '[]'` + `leadership jsonb NOT NULL DEFAULT '[]'`.
+- `types/index.ts` — `Education` gained `id`+`highlights`; new `Project {id,name,technologies,link,bullets}` + `Leadership {id,organization,role,startDate,endDate,current,responsibilities}`; `ProfileFormState.education` is now `Education[]` + added `projects`/`leadership`; `Extracted*` mirrors.
+- `lib/profile.ts` — `emptyEducation/emptyProject/emptyLeadership`, normalizers, fromRow/toRow, completion (education `.some(complete)`; projects/leadership optional), `isProfileEmpty`, merge (caps + ids), caps `MAX_EDUCATION=3, MAX_PROJECTS=4, MAX_LEADERSHIP=3`.
+- `lib/resume-extractor.ts` — prompt + coercion extended for education-array + projects + leadership.
+- **Generic entry UI** (new): `EntrySection.tsx` + `EntryCard.tsx` + `EntryModal.tsx`; form bodies `RoleFields.tsx` (work + leadership), `ProjectFields.tsx`, `EducationFields.tsx`. **Deleted** old `WorkExperienceItem/Card/Modal`. `ProfileForm` now renders four `EntrySection` blocks (Work · Education · Projects · Leadership).
 
-## Decisions made (load-bearing)
+All verified `tsc` + `eslint` + `next build` clean. pdf-parse text path smoke-tested in Node. User confirmed live behavior works.
 
-- **Store the storage KEY in `resume_pdf_url`** (no migration). The single-resume assumption lives in the **deterministic path** (`{user_id}/resume.pdf`), NOT the column.
-- **Preview is client-side** via authenticated `download()` → object URL → new tab (private bucket: `getPublicUrl()` unusable, no `createSignedUrl` in this SDK).
-- **Decision A — separate inert Extract button, NOT a rename** of "Select Resume" (selecting vs extracting are distinct; rename would break extract-from-already-saved).
-- **Decision #3 — view = blue link now (Option 1).** The metadata-row + Delete + multi-resume list (Option 2) is **deferred** to future multi-resume/multi-profile work.
-- **Duplicate guards are UX behavior, not a DB fix** — DB can't duplicate (single upsert on `id` + fixed path).
-- Carried forward from 06/06b: auth stays **client-session**; user-scoped writes run on the **authenticated browser client** (`insforge.database.from(...)`; storage `upload` has no upsert → `remove()` then `upload()`); design source of truth = mockups + `ui-tokens.md`; icons always lucide; `components/ui/` = our primitives (not shadcn); Tailwind v4 in the live codebase (AGENTS.md says 3.4 — codebase wins).
+## Decisions made
+
+- **PDF bytes go client→server via FormData** (not server-side Storage read). Re-confirmed `@insforge/sdk@1.4.0` has **no public access-token getter** (only `setAccessToken` setter + private `TokenManager`), so a tokenless route can't read the private bucket; staged-unsaved files aren't in Storage anyway. Route is stateless.
+- **Extract route is unauthenticated** (client-session; `AuthGuard` is client-only). Safe for *data* (processes only bytes the caller already holds, reads no stored data) but an open *cost* surface — mitigated by input caps. **Route auth deferred to the Phase-3 server-cookie migration** (same spike as agent routes 10/13 + LinkedIn token storage).
+- **OpenAI GPT-4o direct** per architecture.md/library-docs.md, not InsForge/OpenRouter.
+- **Empty profile → populate directly; non-empty → per-field review modal** (chosen over single overwrite-confirm). Merge is non-destructive: un-accepted/un-extracted fields never blanked. Extraction never saves — form goes dirty, user saves manually.
+- **Pulled forward to 07b** (vs Phase 8): projects, leadership/volunteering, education-as-array — because resume-gen 08 needs structured multi-point data to toggle. Shapes mirror work experience. Caps: work/edu/leadership 3, projects 4.
+- **Entry delete is now LOCAL for every section** (dirty banner + Save Profile persist) — work-experience delete no longer persists immediately. Done for consistency across the four sections.
+- **GUARDRAIL (saved to auto-memory `agents-read-profile-broadly`):** resume-gen 08, matcher 10, research 13 must serialize the WHOLE profile into GPT prompts (one shared serializer), not cherry-pick columns — so future profile fields flow through with no rework. User called this "extremely important."
+- **Deferred to Phase 8:** professional summary field (single `text`, no multi-entry shape), the profile-page IA/clutter restructure (`/profile` overview + `/profile/edit` accordion), multi-profile, multi-resume.
 
 ## Problems solved
 
-- **SDK storage reality (verified from installed `@insforge/sdk` types):** `upload()` returns `{key,bucket,url,size,uploadedAt,mimeType}`; SDK has `download(path)→Blob`, `getPublicUrl` (private→unusable), `list()`, `remove()`. No signed-URL method.
-- **The original "filename disappears on save/refresh"** was NOT a DB-layer loss (the row had a value). Likely a transient upload failure during testing and/or the post-save label switching to generic text. Key-based existence makes it reliable regardless. **User confirmed working in a logged-in session, including the blue link surviving refresh.**
+- **pdf-parse is v2.4.5, NOT classic v1.** v1's `import pdf from "pdf-parse"; pdf(buffer)` callable + the `lib/pdf-parse.js` debug-import workaround are WRONG here. v2 is a class: `new PDFParse({ data: Uint8Array }).getText()` → `{ text }`, then `destroy()`. Needs `serverExternalPackages: ["pdf-parse","pdfjs-dist"]` in `next.config.ts` + Node runtime. Removed the v1 `@types/pdf-parse` stub (conflicts; v2 ships its own types).
+- **GPT JSON truncation:** preserving all bullets + projects + leadership + all skills blew past `max_tokens: 800` (cut JSON → parse failure). Raised to **4000**.
+- **Education migration:** existing jsonb object wrapped to array (`jsonb_build_array(education || {id, highlights})`) so the one dev row wasn't lost.
 
 ## Current state
 
-- `/profile` resume flow fully functional & user-verified: upload → Save resume / Save Profile → persists key → blue "View your uploaded resume (PDF)" link opens the PDF in a new tab (survives refresh). Unsaved-changes banner + button states working. Build green. **User committing manually.**
-- Inert/placeholder: **Extract Profile from Resume** (feature 07 home), **Generate Resume from Profile** (feature 08), **Connect LinkedIn** (Phase 6).
-- `lib/insforge-server.ts` / Server Actions / `proxy.ts` still do NOT exist (client-session). `/dashboard`, `/find-jobs` still `ComingSoon`.
+- `/profile` fully works end to end and is **user-verified**: upload resume → Extract → empty profile auto-fills / non-empty opens per-field review → review/save. All four repeated sections (work, education[array], projects, leadership) add/edit/delete + Save. Resume preview (06c) still works. Build green.
+- Still **client-session** auth — no `lib/insforge-server.ts` / Server Actions / `proxy.ts`. `/dashboard` + `/find-jobs` still `ComingSoon`.
+- Inert/placeholder: **Generate Resume from Profile** (feature 08), **Connect LinkedIn** (Phase 6).
+- Features 07 + 07b **not yet committed** — user commits manually.
 
 ## Next session starts with
 
-**Feature 07 — AI Profile Extraction from Resume.** Wire the existing **Extract Profile from Resume** button's `onExtract` (currently inert, in `ResumeUpload`/`ProfileForm`). `pdf-parse` extracts text **server-side** (route/edge fn — `pdf-parse` is server-only; resume uploaded client-side), GPT-4o returns JSON matching `ProfileFormState`. On an **empty** profile populate directly; on a **non-empty** profile prompt **overwrite-vs-keep**. User reviews, then saves. Add deps `pdf-parse` + `openai`. NOTE: server-side `pdf-parse` needs the PDF bytes server-side without a server session — the known client-session token gap (preview solved it client-side; extraction must too, e.g. forward the file/text from the client).
+**Feature 08 — Resume PDF Generation from Profile.** POST `/api/resume/generate`: read profile, GPT-4o writes resume content, `@react-pdf/renderer` `renderToBuffer()` → single-page PDF → upload to Storage `{user_id}/resume.pdf` → update `resume_pdf_url`. Add deps `@react-pdf/renderer`. **Apply the guardrail:** serialize the WHOLE profile into the prompt (build one shared profile→prompt serializer reused by 10/13). **UX direction:** reuse the feature-07 review-modal pattern as a **section toggle** (pick which entries/sections go into the resume) and verify everything **fits one page** when all toggles are on. `@react-pdf/renderer` is server-only, `app/api/resume/` routes only. Note: storage upload has no upsert → `remove()` then `upload()` (same as 06).
 
-## Open questions / reminders
+## Open questions
 
-- **Pop-up blockers for preview:** `handleViewResume` calls `window.open()` after an `await` (download) — a strict blocker could intercept it. If hit, switch to open-blank-tab-synchronously-then-set-URL. (User's logged-in test worked, but verify across browsers.)
-- **Blue link label after reload** shows generic "View your uploaded resume (PDF)" (original filename not persisted) — resolves with the future `resumes` table.
-- **Future multi-resume → a `resumes` table (rows, NOT a jsonb array)**, path `{user_id}/{resume_id}.pdf`, with label/size/uploaded_at/is_primary; **multi-profile** = separate migration (profiles gains a surrogate PK; today `profiles.id = auth.users(id)`, upsert `onConflict:"id"`). Both deferred (YAGNI); neither blocked by 06c. Option-2 resume UI (metadata row + Delete) rides with this.
-- **Phase-3 server-cookie migration — REVISIT (spike)** for server-side agent writes (features 10/13) + LinkedIn token storage (Phase 6/feature 18). SDK ships `@insforge/sdk/ssr`; open problem is the OAuth→our-domain token handoff. Tracked in `architecture.md` checkpoint + memory `auth-server-cookie-migration`.
-- **Future phases planned:** Phase 7 — Multi-Source Job Integrations (Greenhouse/Workday/Glassdoor/JobRight; feasibility-first per source); Phase 8 — Profile Overview Page (`/profile` → read/overview, form → `/profile/edit`; needs `avatar_url` + photo upload). Feature 26 resume view/download is now partly shipped (preview done in 06c); that page just surfaces present/uploaded status.
-- **Dropzone keyboard a11y** (hidden file input not keyboard-focusable) still open from the 05 review — out of 06c scope.
-- **`trackProfileCompleted(userId)` server stub** in `lib/posthog-server.ts` is dead (event fires client-side) — keep/remove still undecided.
+- **Extract route auth** — still open (unauthenticated cost surface). Closes with the Phase-3 server-cookie migration (also needed for agent routes 10/13 + LinkedIn tokens Phase 6).
+- **Professional summary field** — deferred to Phase 8 but 08 may want it; decide during 08 whether to add the `text` column early.
+- **Pop-up blockers for resume preview** (06c carryover) — `window.open` after `await`; verify across browsers.
+- **Blue resume link label after reload** shows generic text (filename not persisted) — resolves with future `resumes` table.
+- **Dropzone keyboard a11y** (hidden file input not focusable) — open since the 05 review.
+- **`trackProfileCompleted(userId)` server stub** in `lib/posthog-server.ts` is dead (event fires client-side) — keep/remove undecided.
 - Pre-06b saved `work_authorization` values won't match the new US option set — re-pick (dev-only).

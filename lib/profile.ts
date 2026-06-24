@@ -1,5 +1,12 @@
 import { insforge } from "@/lib/insforge-client";
-import type { Education, ProfileFormState, WorkExperience } from "@/types";
+import type {
+  Education,
+  ExtractedProfile,
+  Leadership,
+  Project,
+  ProfileFormState,
+  WorkExperience,
+} from "@/types";
 
 // Client-side profile data access. Auth is client-session (the browser SDK
 // holds the access token and attaches it to every request), and there is no
@@ -8,7 +15,11 @@ import type { Education, ProfileFormState, WorkExperience } from "@/types";
 // Keeps DB logic out of the component (the boundary code-standards intends).
 
 const RESUME_BUCKET = "resumes";
+// Per-section entry caps (UI sanity; 08's resume toggles handle single-page fit).
 const MAX_ROLES = 3;
+const MAX_EDUCATION = 3;
+const MAX_PROJECTS = 4;
+const MAX_LEADERSHIP = 3;
 
 const SELECT_DEFAULTS = {
   workAuthorization: "citizen",
@@ -35,12 +46,36 @@ export function emptyRole(): WorkExperience {
   };
 }
 
-function emptyEducation(): Education {
+export function emptyEducation(): Education {
   return {
+    id: crypto.randomUUID(),
     degree: SELECT_DEFAULTS.degree,
     field: "",
     institution: "",
     graduationYear: "",
+    highlights: "",
+  };
+}
+
+export function emptyProject(): Project {
+  return {
+    id: crypto.randomUUID(),
+    name: "",
+    technologies: "",
+    link: "",
+    bullets: "",
+  };
+}
+
+export function emptyLeadership(): Leadership {
+  return {
+    id: crypto.randomUUID(),
+    organization: "",
+    role: "",
+    startDate: "",
+    endDate: "",
+    current: false,
+    responsibilities: "",
   };
 }
 
@@ -59,7 +94,9 @@ export function emptyProfile(email: string): ProfileFormState {
     skills: [],
     industries: [],
     workExperience: [],
-    education: emptyEducation(),
+    education: [],
+    projects: [],
+    leadership: [],
     jobTitlesSeeking: "",
     remotePreference: SELECT_DEFAULTS.remotePreference,
     salaryExpectation: "",
@@ -67,13 +104,20 @@ export function emptyProfile(email: string): ProfileFormState {
   };
 }
 
-export function computeCompletion(form: ProfileFormState): CompletionResult {
-  const educationComplete = Boolean(
-    form.education.degree &&
-      form.education.field.trim() &&
-      form.education.institution.trim() &&
-      form.education.graduationYear.trim(),
+// One complete education entry = degree + field + institution + grad year.
+function isEducationEntryComplete(entry: Education): boolean {
+  return Boolean(
+    entry.degree &&
+      entry.field.trim() &&
+      entry.institution.trim() &&
+      entry.graduationYear.trim(),
   );
+}
+
+export function computeCompletion(form: ProfileFormState): CompletionResult {
+  // Education complete = at least one fully-filled entry. Projects + leadership
+  // are optional and intentionally NOT tracked (they don't gate completion).
+  const educationComplete = form.education.some(isEducationEntryComplete);
 
   const tracked: { label: string; done: boolean }[] = [
     { label: "Full Name", done: Boolean(form.fullName.trim()) },
@@ -128,7 +172,9 @@ type ProfileRow = {
   skills: string[] | null;
   industries: string[] | null;
   work_experience: WorkExperience[] | null;
-  education: Education | null;
+  education: Education[] | null;
+  projects: Project[] | null;
+  leadership: Leadership[] | null;
   job_titles_seeking: string[] | null;
   remote_preference: string | null;
   salary_expectation: string | null;
@@ -148,8 +194,40 @@ function normalizeRole(role: WorkExperience): WorkExperience {
   };
 }
 
+function normalizeLeadership(item: Leadership): Leadership {
+  return {
+    id: item.id || crypto.randomUUID(),
+    organization: item.organization ?? "",
+    role: item.role ?? "",
+    startDate: item.startDate ?? "",
+    endDate: item.endDate ?? "",
+    current: Boolean(item.current),
+    responsibilities: item.responsibilities ?? "",
+  };
+}
+
+function normalizeProject(item: Project): Project {
+  return {
+    id: item.id || crypto.randomUUID(),
+    name: item.name ?? "",
+    technologies: item.technologies ?? "",
+    link: item.link ?? "",
+    bullets: item.bullets ?? "",
+  };
+}
+
+function normalizeEducation(item: Education): Education {
+  return {
+    id: item.id || crypto.randomUUID(),
+    degree: item.degree || SELECT_DEFAULTS.degree,
+    field: item.field ?? "",
+    institution: item.institution ?? "",
+    graduationYear: item.graduationYear ?? "",
+    highlights: item.highlights ?? "",
+  };
+}
+
 function fromRow(row: ProfileRow, email: string): ProfileFormState {
-  const roles = (row.work_experience ?? []).map(normalizeRole);
   return {
     fullName: row.full_name ?? "",
     email,
@@ -164,8 +242,10 @@ function fromRow(row: ProfileRow, email: string): ProfileFormState {
       row.years_experience != null ? String(row.years_experience) : "",
     skills: row.skills ?? [],
     industries: row.industries ?? [],
-    workExperience: roles,
-    education: row.education ?? emptyEducation(),
+    workExperience: (row.work_experience ?? []).map(normalizeRole),
+    education: (row.education ?? []).map(normalizeEducation),
+    projects: (row.projects ?? []).map(normalizeProject),
+    leadership: (row.leadership ?? []).map(normalizeLeadership),
     jobTitlesSeeking: joinList(row.job_titles_seeking),
     remotePreference: row.remote_preference ?? SELECT_DEFAULTS.remotePreference,
     salaryExpectation: row.salary_expectation ?? "",
@@ -200,6 +280,8 @@ function toRow(
     industries: form.industries,
     work_experience: form.workExperience,
     education: form.education,
+    projects: form.projects,
+    leadership: form.leadership,
     job_titles_seeking: splitList(form.jobTitlesSeeking),
     remote_preference: form.remotePreference,
     salary_expectation: form.salaryExpectation.trim(),
@@ -340,4 +422,146 @@ export async function downloadResume(
   }
 }
 
-export { MAX_ROLES };
+// ── Resume extraction (feature 07) ──────────────────────────────────────────
+
+export type ExtractProfileResult = {
+  data: ExtractedProfile | null;
+  error: string | null;
+};
+
+// Send the resume PDF bytes to our stateless extraction route and get back the
+// structured (already-validated) profile shape. Under the client-session model
+// the route can't read Storage itself, so the browser supplies the bytes: a
+// freshly-staged File directly, or the stored resume fetched via download(key).
+export async function extractProfileFromResume(source: {
+  file?: File | null;
+  key?: string | null;
+}): Promise<ExtractProfileResult> {
+  let blob: Blob | null = source.file ?? null;
+  if (!blob && source.key) {
+    const { blob: downloaded, error } = await downloadResume(source.key);
+    if (!downloaded) {
+      return { data: null, error: error ?? "Could not read your resume." };
+    }
+    blob = downloaded;
+  }
+  if (!blob) {
+    return { data: null, error: "Upload a resume to extract from first." };
+  }
+
+  try {
+    const body = new FormData();
+    body.append("resume", blob, "resume.pdf");
+    const response = await fetch("/api/resume/extract", { method: "POST", body });
+    // The route returns { data, error } on both success and handled failures.
+    const json = (await response.json()) as ExtractProfileResult;
+    return json;
+  } catch (err: unknown) {
+    console.error("[lib/profile/extract]", err);
+    return {
+      data: null,
+      error: "Could not extract your resume. Please try again.",
+    };
+  }
+}
+
+// Editable profile keys that extraction can fill — drives the review modal and
+// the merge below. `email` is intentionally excluded (locked to the auth user).
+export const EXTRACTABLE_KEYS = [
+  "fullName",
+  "phone",
+  "location",
+  "linkedinUrl",
+  "portfolioUrl",
+  "workAuthorization",
+  "currentTitle",
+  "experienceLevel",
+  "yearsExperience",
+  "skills",
+  "industries",
+  "workExperience",
+  "education",
+  "projects",
+  "leadership",
+  "jobTitlesSeeking",
+  "remotePreference",
+  "salaryExpectation",
+  "preferredLocations",
+] as const satisfies readonly (keyof ExtractedProfile)[];
+
+export type ExtractableKey = (typeof EXTRACTABLE_KEYS)[number];
+
+// Keys the extractor actually returned a value for, in display order.
+export function extractedKeys(extracted: ExtractedProfile): ExtractableKey[] {
+  return EXTRACTABLE_KEYS.filter((key) => extracted[key] !== undefined);
+}
+
+// Stamp a fresh client id onto each id-less extracted entry, capped per section.
+function withIds<T>(entries: readonly T[] | undefined, cap: number): (T & { id: string })[] {
+  return (entries ?? [])
+    .slice(0, cap)
+    .map((entry) => ({ ...entry, id: crypto.randomUUID() }));
+}
+
+// Apply only the accepted extracted fields onto the current form. Fields not
+// accepted (or never extracted) keep their current value — never blanked. The
+// entry-array sections get fresh ids + the per-section cap applied here.
+export function mergeExtractedProfile(
+  current: ProfileFormState,
+  extracted: ExtractedProfile,
+  acceptedKeys: readonly ExtractableKey[],
+): ProfileFormState {
+  const next: ProfileFormState = { ...current };
+  for (const key of acceptedKeys) {
+    if (extracted[key] === undefined) continue;
+    if (key === "workExperience") {
+      next.workExperience = withIds(extracted.workExperience, MAX_ROLES);
+    } else if (key === "education") {
+      next.education = withIds(extracted.education, MAX_EDUCATION).map(
+        normalizeEducation,
+      );
+    } else if (key === "projects") {
+      next.projects = withIds(extracted.projects, MAX_PROJECTS);
+    } else if (key === "leadership") {
+      next.leadership = withIds(extracted.leadership, MAX_LEADERSHIP);
+    } else {
+      // Remaining keys are scalar/array fields that share names + types with
+      // ProfileFormState; assign through a narrowed any to satisfy the union.
+      (next as Record<string, unknown>)[key] = extracted[key];
+    }
+  }
+  return next;
+}
+
+// True when no editable field carries user data yet (ignoring the always-present
+// email and the defaulted select values). Drives populate-directly vs review.
+export function isProfileEmpty(form: ProfileFormState): boolean {
+  const text = [
+    form.fullName,
+    form.phone,
+    form.location,
+    form.linkedinUrl,
+    form.portfolioUrl,
+    form.currentTitle,
+    form.yearsExperience,
+    form.salaryExpectation,
+    form.jobTitlesSeeking,
+    form.preferredLocations,
+  ];
+  if (text.some((value) => value.trim())) return false;
+  if (form.skills.length > 0 || form.industries.length > 0) return false;
+  if (form.projects.length > 0 || form.leadership.length > 0) return false;
+  if (form.workExperience.some((role) => role.company.trim() || role.title.trim())) {
+    return false;
+  }
+  if (
+    form.education.some(
+      (e) => e.field.trim() || e.institution.trim() || e.graduationYear.trim(),
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export { MAX_ROLES, MAX_EDUCATION, MAX_PROJECTS, MAX_LEADERSHIP };

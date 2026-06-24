@@ -63,14 +63,14 @@ export function TagInput({
           {tags.map((tag) => (
             <span
               key={tag}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1 text-xs font-medium text-text-dark"
+              className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent-muted px-3 py-1 text-xs font-medium text-accent"
             >
               {tag}
               <button
                 type="button"
                 onClick={() => onRemove(tag)}
                 aria-label={`Remove ${tag}`}
-                className="text-text-muted transition-colors hover:text-text-primary"
+                className="text-accent/70 transition-colors hover:text-accent"
               >
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>
