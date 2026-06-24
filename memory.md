@@ -1,61 +1,111 @@
-# Memory — Features 07 + 07b (AI Profile Extraction + Projects/Leadership/Multi-Education)
+# Memory — Feature 08 complete (Resume PDF Generation) + 08c (Edit generated resume)
 
 Last updated: 2026-06-24
 
-## What was built
+> Supersedes the previous 07/07b memory. Features 07, 07b, 08, 08b are committed
+> (`942e31d` covers 08). 08c (this session) is **not yet committed** — user commits
+> manually. Full per-feature decision log lives in `context/progress-tracker.md`.
 
-**Feature 07 — AI Profile Extraction from Resume** (user-verified working):
-- `lib/openai.ts` — shared OpenAI client (`openai`, `GPT_MODEL = "gpt-4o"`), server-only. OpenAI **direct** (architecture mandate), `OPENAI_API_KEY` already in `.env.local`. NOT the InsForge/OpenRouter boilerplate.
-- `lib/resume-extractor.ts` (server-only, `import "server-only"`) — `extractProfileFromPdf(buffer)`: pdf-parse v2 → text → GPT-4o (`json_object`, temp 0.3, `max_tokens` now **4000**) → server-side coerced/validated `ExtractedProfile`.
-- `app/api/resume/extract/route.ts` — `runtime = "nodejs"`, stateless: FormData PDF bytes in → JSON out. Hardened (PDF-only, ≤5MB, text truncated 15k, bounded tokens).
-- `lib/profile.ts` — added `extractProfileFromResume({file,key})` (client → FormData POST), `mergeExtractedProfile`, `isProfileEmpty`, `EXTRACTABLE_KEYS`, `extractedKeys`.
-- `components/profile/ResumeExtractReview.tsx` — per-field review modal (`Modal size="lg"`), current→extracted diff with accept toggles.
-- Wired `ResumeUpload` Extract button (enabled on stored OR freshly-staged resume; `extracting` state) + `ProfileForm` handleExtract/review/re-extract-confirm.
-- Refinements: bullets preserved verbatim (no summarizing); review modal widened (`Modal` gained `size` prop md/lg); re-extract idempotency confirm modal; all skills extracted (no cap); skills+industries pills now accent-toned (`border-accent/30 bg-accent-muted text-accent`).
+## Where the project is
 
-**Feature 07b — Projects, Leadership & Multi-Entry Education** (user-verified working):
-- **DB migrated** (`run-raw-sql`): `profiles.education` jsonb object → **array** (existing row wrapped, `id`+`highlights` added, default `'{}'`→`'[]'`); new `projects jsonb NOT NULL DEFAULT '[]'` + `leadership jsonb NOT NULL DEFAULT '[]'`.
-- `types/index.ts` — `Education` gained `id`+`highlights`; new `Project {id,name,technologies,link,bullets}` + `Leadership {id,organization,role,startDate,endDate,current,responsibilities}`; `ProfileFormState.education` is now `Education[]` + added `projects`/`leadership`; `Extracted*` mirrors.
-- `lib/profile.ts` — `emptyEducation/emptyProject/emptyLeadership`, normalizers, fromRow/toRow, completion (education `.some(complete)`; projects/leadership optional), `isProfileEmpty`, merge (caps + ids), caps `MAX_EDUCATION=3, MAX_PROJECTS=4, MAX_LEADERSHIP=3`.
-- `lib/resume-extractor.ts` — prompt + coercion extended for education-array + projects + leadership.
-- **Generic entry UI** (new): `EntrySection.tsx` + `EntryCard.tsx` + `EntryModal.tsx`; form bodies `RoleFields.tsx` (work + leadership), `ProjectFields.tsx`, `EducationFields.tsx`. **Deleted** old `WorkExperienceItem/Card/Modal`. `ProfileForm` now renders four `EntrySection` blocks (Work · Education · Projects · Leadership).
+- **Phase 2 — Profile Page is essentially complete.** `/profile` does the whole
+  loop: upload resume → AI-extract → edit four repeatable sections (work,
+  education[array], projects, leadership) → draft → review/edit → live preview →
+  auto-fit → generate single-page PDF → **edit the generated PDF** (08c).
+- **Next: feature 09 — Find Jobs Page (Full UI), start of Phase 3.**
+- Auth is still **client-session** (no `proxy.ts`/Server Actions). `/dashboard`
+  and `/find-jobs` are still `ComingSoon`.
 
-All verified `tsc` + `eslint` + `next build` clean. pdf-parse text path smoke-tested in Node. User confirmed live behavior works.
+## What was built THIS session (feature 08c)
 
-## Decisions made
+Goal: let the user re-edit a just-generated resume, and widen the cramped modal.
+No new deps. Files touched:
 
-- **PDF bytes go client→server via FormData** (not server-side Storage read). Re-confirmed `@insforge/sdk@1.4.0` has **no public access-token getter** (only `setAccessToken` setter + private `TokenManager`), so a tokenless route can't read the private bucket; staged-unsaved files aren't in Storage anyway. Route is stateless.
-- **Extract route is unauthenticated** (client-session; `AuthGuard` is client-only). Safe for *data* (processes only bytes the caller already holds, reads no stored data) but an open *cost* surface — mitigated by input caps. **Route auth deferred to the Phase-3 server-cookie migration** (same spike as agent routes 10/13 + LinkedIn token storage).
-- **OpenAI GPT-4o direct** per architecture.md/library-docs.md, not InsForge/OpenRouter.
-- **Empty profile → populate directly; non-empty → per-field review modal** (chosen over single overwrite-confirm). Merge is non-destructive: un-accepted/un-extracted fields never blanked. Extraction never saves — form goes dirty, user saves manually.
-- **Pulled forward to 07b** (vs Phase 8): projects, leadership/volunteering, education-as-array — because resume-gen 08 needs structured multi-point data to toggle. Shapes mirror work experience. Caps: work/edu/leadership 3, projects 4.
-- **Entry delete is now LOCAL for every section** (dirty banner + Save Profile persist) — work-experience delete no longer persists immediately. Done for consistency across the four sections.
-- **GUARDRAIL (saved to auto-memory `agents-read-profile-broadly`):** resume-gen 08, matcher 10, research 13 must serialize the WHOLE profile into GPT prompts (one shared serializer), not cherry-pick columns — so future profile fields flow through with no rework. User called this "extremely important."
-- **Deferred to Phase 8:** professional summary field (single `text`, no multi-entry shape), the profile-page IA/clutter restructure (`/profile` overview + `/profile/edit` accordion), multi-profile, multi-resume.
+- **DB:** new column `profiles.generated_resume_content jsonb` (added live via
+  `run-raw-sql`, nullable). Stores the editable `ResumeContent` behind the
+  generated PDF so "Edit" reopens it with **no GPT re-draft**.
+- **`components/ui/Modal.tsx`** — added `size="2xl"` (`max-w-7xl`, the app's max
+  content width). `ResumeGenerateModal` switched `xl`→`2xl`.
+- **`components/profile/ResumeGenerateModal.tsx`** — `size="2xl"` + optional
+  `title` prop ("Generate resume" / "Edit resume"). Opens on a fresh draft OR
+  stored content (same modal — user's call, no second modal).
+- **`components/profile/ResumeUpload.tsx`** — **Edit** button (`Button
+  variant="secondary" size="sm" icon={<Pencil/>}`) beside the generated-resume
+  link, in a centered `flex flex-wrap … gap-x-4 gap-y-2` row. New props
+  `onEditGenerated`, `editingGenerated`.
+- **`components/profile/ProfileForm.tsx`** — new state `generatedResumeContent`,
+  `editingExisting`, `pendingGenerate`. Split `handleGenerate` (fresh) vs
+  `handleEditGenerated` (stored content). `handleGeneratePdf` now routes through
+  a **keep-both-vs-replace confirm** when a generated resume already exists, then
+  `finalizeGenerate(content, density, keepPrevious)` does the work. Loading
+  spinner split across Generate vs Edit buttons via `editingExisting`.
+- **`lib/profile.ts`** — `ProfileRow` + `LoadProfileResult` +
+  `loadProfile` now carry `generatedResumeContent`; `toRow`'s Omit excludes both
+  `generated_resume_url` AND `generated_resume_content` (generate flow owns them;
+  a profile save never clobbers them).
+- **`lib/resume-generator.ts`** — `uploadGeneratedResume(userId, blob, content,
+  { previousKey, keepPrevious })`. Persists the content; replace overwrites the
+  canonical key + removes the prior key; keep-both writes a timestamped key and
+  leaves the old file.
 
-## Problems solved
+## Decisions made (08c)
 
-- **pdf-parse is v2.4.5, NOT classic v1.** v1's `import pdf from "pdf-parse"; pdf(buffer)` callable + the `lib/pdf-parse.js` debug-import workaround are WRONG here. v2 is a class: `new PDFParse({ data: Uint8Array }).getText()` → `{ text }`, then `destroy()`. Needs `serverExternalPackages: ["pdf-parse","pdfjs-dist"]` in `next.config.ts` + Node runtime. Removed the v1 `@types/pdf-parse` stub (conflicts; v2 ships its own types).
-- **GPT JSON truncation:** preserving all bullets + projects + leadership + all skills blew past `max_tokens: 800` (cut JSON → parse failure). Raised to **4000**.
-- **Education migration:** existing jsonb object wrapped to array (`jsonb_build_array(education || {id, highlights})`) so the one dev row wasn't lost.
+- **Edit reopens the STORED content, not a fresh GPT draft** — preserves the
+  user's prior manual edits + costs no tokens (cost-consciousness has been a
+  through-line). Persisted as `generated_resume_content jsonb`. Legacy rows that
+  predate the column fall back to a profile draft.
+- **Reused the same `ResumeGenerateModal`** (explicit user request — no new modal).
+- **Keep-both vs replace asked at finalize**, only when a generated resume
+  already exists. Replace → canonical `{user_id}/generated-resume.pdf`. Keep both
+  → timestamped `{user_id}/generated-resume-{ts}.pdf`, old file left orphaned.
+  **`generated_resume_url` always points at the newest**, so the link opens the
+  latest — multi-resume CRUD (surfacing/deleting kept orphans, discoverable by
+  bucket prefix) is **deferred to the Phase 8/9 site refactor** (user's call).
+- **Confirm modal stacks over the generate modal** (two native `<dialog>`s in the
+  top layer) so cancelling keeps the user's edits.
+- **Wider modal = `2xl` (`max-w-7xl`)**, not a one-off width.
+- **architecture.md doc-debt fixed** (it never had 08's columns/keys; also fixed
+  the "URL" mislabel — `resume_pdf_url`/`generated_resume_url` hold KEYS).
 
-## Current state
+## Carry-forward facts that still bite (from earlier features)
 
-- `/profile` fully works end to end and is **user-verified**: upload resume → Extract → empty profile auto-fills / non-empty opens per-field review → review/save. All four repeated sections (work, education[array], projects, leadership) add/edit/delete + Save. Resume preview (06c) still works. Build green.
-- Still **client-session** auth — no `lib/insforge-server.ts` / Server Actions / `proxy.ts`. `/dashboard` + `/find-jobs` still `ComingSoon`.
-- Inert/placeholder: **Generate Resume from Profile** (feature 08), **Connect LinkedIn** (Phase 6).
-- Features 07 + 07b **not yet committed** — user commits manually.
+- **Client-session auth, no server token.** All user-scoped DB/storage runs on the
+  authenticated browser client in `lib/*.ts` modules. The `/api/resume/*` routes
+  (draft/generate/extract) are stateless, **unauthenticated cost surfaces** — the
+  browser does all IO. Real route auth is deferred to the Phase-3 server-cookie
+  migration (also needed for agent routes 10/13 + LinkedIn tokens Phase 6).
+- **GUARDRAIL (memory `agents-read-profile-broadly`):** features 10 (matcher) and
+  13 (research) must import `lib/serialize-profile.ts`
+  (`serializeProfileForPrompt`) — serialize the WHOLE profile into GPT prompts,
+  never cherry-pick columns. User called this "extremely important."
+- **Storage has no upsert** → `remove()` then `upload()` everywhere.
+- **Tailwind is v4** in the live codebase (AGENTS.md says 3.4 — follow the code).
+- **No hardcoded hex / raw Tailwind colors** — tokens only (see `ui-tokens.md`).
+- **lucide-react** for all icons; **`components/ui/`** primitives (Button/Card/
+  Modal/etc.) — never re-implement inline.
+
+## Verification status
+
+- `tsc`, `eslint`, `next build` all clean (08c).
+- The live `draft → edit → finalize → keep-both` round-trip needs a **logged-in
+  eyeball** (client-session — routes can't run server-side). Same caveat as 08/08b.
 
 ## Next session starts with
 
-**Feature 08 — Resume PDF Generation from Profile.** POST `/api/resume/generate`: read profile, GPT-4o writes resume content, `@react-pdf/renderer` `renderToBuffer()` → single-page PDF → upload to Storage `{user_id}/resume.pdf` → update `resume_pdf_url`. Add deps `@react-pdf/renderer`. **Apply the guardrail:** serialize the WHOLE profile into the prompt (build one shared profile→prompt serializer reused by 10/13). **UX direction:** reuse the feature-07 review-modal pattern as a **section toggle** (pick which entries/sections go into the resume) and verify everything **fits one page** when all toggles are on. `@react-pdf/renderer` is server-only, `app/api/resume/` routes only. Note: storage upload has no upsert → `remove()` then `upload()` (same as 06).
+**Feature 09 — Find Jobs Page (Full UI), Phase 3.** Build the page UI (mock data
+ok, like feature 05 did for profile). Then 10 (Adzuna discovery) + 11 (filter/
+sort/pagination). For 10/13: reuse `lib/serialize-profile.ts` (guardrail above).
 
-## Open questions
+## Open questions / deferred
 
-- **Extract route auth** — still open (unauthenticated cost surface). Closes with the Phase-3 server-cookie migration (also needed for agent routes 10/13 + LinkedIn tokens Phase 6).
-- **Professional summary field** — deferred to Phase 8 but 08 may want it; decide during 08 whether to add the `text` column early.
-- **Pop-up blockers for resume preview** (06c carryover) — `window.open` after `await`; verify across browsers.
-- **Blue resume link label after reload** shows generic text (filename not persisted) — resolves with future `resumes` table.
-- **Dropzone keyboard a11y** (hidden file input not focusable) — open since the 05 review.
-- **`trackProfileCompleted(userId)` server stub** in `lib/posthog-server.ts` is dead (event fires client-side) — keep/remove undecided.
-- Pre-06b saved `work_authorization` values won't match the new US option set — re-pick (dev-only).
+- **Pop-up blockers** — the generated PDF auto-opens in a new tab after several
+  `await`s (now one step longer in 08c via the confirm). Resume still saves +
+  is reachable via the link if blocked. Offered the user a "click to open" link
+  instead of auto-open; awaiting their call. (06c carryover.)
+- **Route auth** for `/api/resume/*` — open until the Phase-3 server-cookie spike.
+- **Professional summary field** + the `/profile` IA/clutter restructure
+  (`/profile` overview + `/profile/edit`) — deferred to Phase 8.
+- **Multi-resume CRUD** (kept-both orphans, delete/rename, multi-profile) — Phase
+  8/9 refactor. The timestamped keys are a head start (discoverable by prefix).
+- Blue resume-link label shows generic text after reload (filename not persisted)
+  — resolves with a future `resumes` table. Dropzone keyboard a11y still open.

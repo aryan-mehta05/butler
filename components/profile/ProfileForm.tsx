@@ -106,6 +106,18 @@ export function ProfileForm(): JSX.Element {
   const [draft, setDraft] = useState<ResumeContent | null>(null);
   const [generatingPdf, setGeneratingPdf] = useState<boolean>(false);
   const [generatedResumeKey, setGeneratedResumeKey] = useState<string | null>(null);
+  // The content behind the stored generated resume — lets "Edit" reopen it
+  // exactly, with no fresh GPT draft (08c).
+  const [generatedResumeContent, setGeneratedResumeContent] =
+    useState<ResumeContent | null>(null);
+  // Whether the modal was opened to edit an existing resume (drives its title).
+  const [editingExisting, setEditingExisting] = useState<boolean>(false);
+  // A finalized resume awaiting the keep-both-vs-replace choice (08c) — only
+  // asked when a generated resume already exists.
+  const [pendingGenerate, setPendingGenerate] = useState<{
+    content: ResumeContent;
+    density: Density;
+  } | null>(null);
   const [viewingGenerated, setViewingGenerated] = useState<boolean>(false);
 
   useEffect(() => {
@@ -118,6 +130,7 @@ export function ProfileForm(): JSX.Element {
       setForm(next);
       setExistingResumeKey(result.resumeKey);
       setGeneratedResumeKey(result.generatedResumeKey);
+      setGeneratedResumeContent(result.generatedResumeContent);
       setLastSavedSnapshot(JSON.stringify(next));
       completedFired.current = computeCompletion(next).isComplete;
       setLoading(false);
@@ -326,7 +339,7 @@ export function ProfileForm(): JSX.Element {
 
   // Fetch an editable draft from the current (in-memory) profile, then open the
   // review modal. Uses the live form so unsaved edits flow into the resume.
-  const handleGenerate = async (): Promise<void> => {
+  const fetchDraftAndOpen = async (): Promise<void> => {
     if (!user || draftLoading) return;
     if (isProfileEmpty(form)) {
       setResumeStatus({
@@ -349,13 +362,48 @@ export function ProfileForm(): JSX.Element {
     setDraftLoading(false);
   };
 
-  // Render the final edited content to a PDF, upload it to its own key, open it
-  // in a new tab, and close the modal. The uploaded original is left untouched.
-  const handleGeneratePdf = async (
+  // "Generate Resume from Profile" — always a fresh GPT draft from the profile.
+  const handleGenerate = (): void => {
+    setEditingExisting(false);
+    void fetchDraftAndOpen();
+  };
+
+  // "Edit" next to the generated-resume link (08c) — reopen the modal on the
+  // exact content that produced it (no GPT call). Legacy rows that predate the
+  // stored content fall back to a fresh draft from the profile.
+  const handleEditGenerated = (): void => {
+    if (!user || draftLoading) return;
+    setEditingExisting(true);
+    if (generatedResumeContent) {
+      setResumeStatus(null);
+      setDraft(generatedResumeContent);
+      return;
+    }
+    void fetchDraftAndOpen();
+  };
+
+  // From the modal's "Generate PDF": if a generated resume already exists, ask
+  // whether to replace it or keep both first; otherwise finalize straight away.
+  const handleGeneratePdf = (content: ResumeContent, density: Density): void => {
+    if (!user) return;
+    if (generatedResumeKey) {
+      setPendingGenerate({ content, density });
+      return;
+    }
+    void finalizeGenerate(content, density, false);
+  };
+
+  // Render the final edited content to a PDF, upload it (preserving the uploaded
+  // original), open it in a new tab, and close the modal. `keepPrevious` keeps
+  // the prior generated PDF in storage; either way the link opens the latest.
+  const finalizeGenerate = async (
     content: ResumeContent,
     density: Density,
+    keepPrevious: boolean,
   ): Promise<void> => {
     if (!user) return;
+    const hadPrevious = Boolean(generatedResumeKey);
+    setPendingGenerate(null);
     setGeneratingPdf(true);
     setResumeStatus(null);
     const { blob, error } = await generateResumePdf(content, { density });
@@ -364,14 +412,27 @@ export function ProfileForm(): JSX.Element {
       setGeneratingPdf(false);
       return;
     }
-    const { key, error: uploadError } = await uploadGeneratedResume(user.id, blob);
+    const { key, error: uploadError } = await uploadGeneratedResume(
+      user.id,
+      blob,
+      content,
+      { previousKey: generatedResumeKey, keepPrevious },
+    );
     if (key) {
       setGeneratedResumeKey(key);
+      setGeneratedResumeContent(content);
       const objectUrl = URL.createObjectURL(blob);
       window.open(objectUrl, "_blank", "noopener,noreferrer");
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
       setDraft(null);
-      setResumeStatus({ text: "Resume generated.", tone: "success" });
+      setResumeStatus({
+        text: !hadPrevious
+          ? "Resume generated."
+          : keepPrevious
+            ? "Resume updated — previous version kept."
+            : "Resume updated.",
+        tone: "success",
+      });
     } else {
       setResumeStatus({
         text: uploadError ?? "Could not save your generated resume.",
@@ -472,12 +533,14 @@ export function ProfileForm(): JSX.Element {
         viewingResume={viewingResume}
         onExtract={handleExtract}
         extracting={extracting}
-        onGenerate={() => void handleGenerate()}
-        generating={draftLoading}
+        onGenerate={handleGenerate}
+        generating={draftLoading && !editingExisting}
         canGenerate={!isProfileEmpty(form)}
         hasGeneratedResume={Boolean(generatedResumeKey)}
         onViewGenerated={() => void handleViewGenerated()}
         viewingGenerated={viewingGenerated}
+        onEditGenerated={handleEditGenerated}
+        editingGenerated={draftLoading && editingExisting}
         status={resumeStatus}
       />
 
@@ -787,11 +850,61 @@ export function ProfileForm(): JSX.Element {
       {draft ? (
         <ResumeGenerateModal
           content={draft}
+          title={editingExisting ? "Edit resume" : "Generate resume"}
           redraft={(rewrite) => requestResumeDraft(form, rewrite)}
           onCancel={() => setDraft(null)}
-          onGenerate={(content, density) => void handleGeneratePdf(content, density)}
+          onGenerate={handleGeneratePdf}
           generating={generatingPdf}
         />
+      ) : null}
+
+      {pendingGenerate ? (
+        <Modal
+          open
+          onClose={() => setPendingGenerate(null)}
+          title="Save your edited resume"
+        >
+          <div className="flex flex-col gap-5">
+            <p className="text-sm text-text-secondary">
+              You already have a generated resume. Replace it with this updated
+              version, or keep both?
+            </p>
+            <div className="flex flex-col gap-2">
+              <Button
+                variant="primary"
+                type="button"
+                disabled={generatingPdf}
+                onClick={() =>
+                  void finalizeGenerate(
+                    pendingGenerate.content,
+                    pendingGenerate.density,
+                    false,
+                  )
+                }
+              >
+                {generatingPdf ? "Saving…" : "Replace previous resume"}
+              </Button>
+              <Button
+                variant="secondary"
+                type="button"
+                disabled={generatingPdf}
+                onClick={() =>
+                  void finalizeGenerate(
+                    pendingGenerate.content,
+                    pendingGenerate.density,
+                    true,
+                  )
+                }
+              >
+                Keep both
+              </Button>
+            </div>
+            <p className="text-xs text-text-muted">
+              Either way, the link on this page opens your latest resume.
+              Managing multiple resumes is coming in a later phase.
+            </p>
+          </div>
+        </Modal>
       ) : null}
 
       {confirmReExtract ? (

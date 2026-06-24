@@ -235,7 +235,9 @@ URL saved to profiles table
 | linkedin_url        | text        |                                              |
 | portfolio_url       | text        |                                              |
 | work_authorization  | text        | citizen / permanent_resident / visa_required |
-| resume_pdf_url      | text        | InsForge Storage URL of current resume       |
+| resume_pdf_url      | text        | Storage **key** of the uploaded resume ({user_id}/resume.pdf) — not a URL (06c) |
+| generated_resume_url     | text   | Storage **key** of the latest generated resume (08) |
+| generated_resume_content | jsonb  | Editable `ResumeContent` behind the generated resume, so "Edit" reopens it without a fresh draft (08c) |
 | is_complete         | boolean     | True when all required fields filled         |
 | created_at          | timestamptz |                                              |
 | updated_at          | timestamptz |                                              |
@@ -297,11 +299,13 @@ URL saved to profiles table
 
 ## InsForge Storage
 
-| Bucket  | Path                         | Contents                  |
-| ------- | ---------------------------- | ------------------------- |
-| resumes | resumes/{user_id}/resume.pdf | Current active resume PDF |
+| Bucket  | Path                                          | Contents                  |
+| ------- | --------------------------------------------- | ------------------------- |
+| resumes | resumes/{user_id}/resume.pdf                  | Uploaded resume PDF       |
+| resumes | resumes/{user_id}/generated-resume.pdf        | Latest generated resume PDF (08) |
+| resumes | resumes/{user_id}/generated-resume-{ts}.pdf   | Earlier generated versions kept via "Keep both" (08c) — orphaned until Phase 8/9 multi-resume CRUD discovers them by prefix |
 
-Access: authenticated users only, own files only.
+Access: authenticated users only, own files only. The single-resume constraint lives in the **path**, not a column — `generated_resume_url` always points at the newest, so the profile link opens the latest.
 
 ---
 

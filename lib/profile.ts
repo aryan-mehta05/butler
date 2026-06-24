@@ -5,6 +5,7 @@ import type {
   Leadership,
   Project,
   ProfileFormState,
+  ResumeContent,
   WorkExperience,
 } from "@/types";
 
@@ -186,6 +187,10 @@ type ProfileRow = {
   // Storage key of the resume generated from the profile (feature 08). Written
   // directly by the generate flow, never from saveProfile — so toRow omits it.
   generated_resume_url: string | null;
+  // The editable ResumeContent that produced the generated PDF (feature 08c),
+  // so "Edit generated resume" reopens it exactly without a fresh GPT draft.
+  // Written only by the generate flow — toRow omits it too.
+  generated_resume_content: ResumeContent | null;
 };
 
 function normalizeRole(role: WorkExperience): WorkExperience {
@@ -267,7 +272,7 @@ function toRow(
   form: ProfileFormState,
   resumeKey: string | null,
   completion: CompletionResult,
-): Omit<ProfileRow, "generated_resume_url"> & {
+): Omit<ProfileRow, "generated_resume_url" | "generated_resume_content"> & {
   is_complete: boolean;
   completion_percent: number;
   missing_fields: string[];
@@ -309,8 +314,11 @@ export type LoadProfileResult = {
   form: ProfileFormState | null;
   // Storage key of the uploaded resume ({userId}/resume.pdf), or null if none.
   resumeKey: string | null;
-  // Storage key of the generated resume ({userId}/generated-resume.pdf), or null.
+  // Storage key of the generated resume, or null.
   generatedResumeKey: string | null;
+  // Editable content behind the generated resume (08c), for re-editing without a
+  // fresh draft. Null for rows generated before this column existed.
+  generatedResumeContent: ResumeContent | null;
   error: string | null;
 };
 
@@ -331,19 +339,27 @@ export async function loadProfile(
         form: null,
         resumeKey: null,
         generatedResumeKey: null,
+        generatedResumeContent: null,
         error: "Could not load profile.",
       };
     }
     // The SDK query builder is untyped (any); narrow to our known row shape.
     const row = data as ProfileRow | null;
     if (!row) {
-      return { form: null, resumeKey: null, generatedResumeKey: null, error: null };
+      return {
+        form: null,
+        resumeKey: null,
+        generatedResumeKey: null,
+        generatedResumeContent: null,
+        error: null,
+      };
     }
 
     return {
       form: fromRow(row, email),
       resumeKey: row.resume_pdf_url ?? null,
       generatedResumeKey: row.generated_resume_url ?? null,
+      generatedResumeContent: row.generated_resume_content ?? null,
       error: null,
     };
   } catch (err: unknown) {
@@ -352,6 +368,7 @@ export async function loadProfile(
       form: null,
       resumeKey: null,
       generatedResumeKey: null,
+      generatedResumeContent: null,
       error: "Could not load profile.",
     };
   }

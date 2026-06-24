@@ -5,6 +5,7 @@ import {
   CloudUpload,
   ExternalLink,
   FileText,
+  Pencil,
   Save,
   Sparkles,
 } from "lucide-react";
@@ -52,6 +53,9 @@ type Props = {
   hasGeneratedResume: boolean;
   onViewGenerated: () => void;
   viewingGenerated: boolean;
+  // Reopen the generate/edit modal on the existing generated resume (08c).
+  onEditGenerated: () => void;
+  editingGenerated: boolean;
   // Parent-owned status line (save / view errors, auto-dismissed).
   status: ResumeStatus | null;
 };
@@ -73,6 +77,8 @@ export function ResumeUpload({
   hasGeneratedResume,
   onViewGenerated,
   viewingGenerated,
+  onEditGenerated,
+  editingGenerated,
   status,
 }: Props): JSX.Element {
   // Extraction works on a freshly-staged file or an already-saved resume.
@@ -225,15 +231,27 @@ export function ResumeUpload({
           </Button>
         </div>
         {hasGeneratedResume ? (
-          <button
-            type="button"
-            onClick={onViewGenerated}
-            disabled={viewingGenerated}
-            className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-info-dark hover:underline disabled:opacity-60"
-          >
-            {viewingGenerated ? "Opening…" : "View your generated resume (PDF)"}
-            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              onClick={onViewGenerated}
+              disabled={viewingGenerated}
+              className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-info-dark hover:underline disabled:opacity-60"
+            >
+              {viewingGenerated ? "Opening…" : "View your generated resume (PDF)"}
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <Button
+              variant="secondary"
+              size="sm"
+              type="button"
+              onClick={onEditGenerated}
+              disabled={editingGenerated}
+              icon={<Pencil className="h-4 w-4" aria-hidden="true" />}
+            >
+              {editingGenerated ? "Opening…" : "Edit"}
+            </Button>
+          </div>
         ) : null}
       </div>
     </Card>

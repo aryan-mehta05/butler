@@ -12,8 +12,12 @@ export type { Density };
 // extractProfileFromResume convention in lib/profile.ts.
 
 const RESUME_BUCKET = "resumes";
+// The canonical generated-resume key — the latest "replace" generation always
+// lands here. Kept-both versions get a distinct timestamped key so they survive.
 const GENERATED_PATH = (userId: string): string =>
   `${userId}/generated-resume.pdf`;
+const GENERATED_VERSION_PATH = (userId: string): string =>
+  `${userId}/generated-resume-${Date.now()}.pdf`;
 
 export type DraftResumeResult = {
   data: ResumeContent | null;
@@ -103,14 +107,34 @@ export async function generateResumePdf(
   }
 }
 
-// Upload the generated PDF to its own key (preserving the uploaded original)
-// and persist the key on the profile. Remove-then-upload because the SDK has no
-// upsert and same-key uploads auto-rename (mirrors saveProfile in lib/profile).
+export type UploadGeneratedOptions = {
+  // The previously-stored generated-resume key being replaced/superseded (null
+  // on the very first generation).
+  previousKey?: string | null;
+  // Keep the previous generated PDF in storage (08c "keep both"): the new PDF
+  // lands on a distinct timestamped key and the old file is left in place
+  // (orphaned until Phase 8/9 multi-resume CRUD). Default false = replace.
+  keepPrevious?: boolean;
+};
+
+// Upload the generated PDF (preserving the uploaded original) and persist both
+// its key and the editable content on the profile, so "Edit generated resume"
+// can reopen it later. Remove-then-upload because the SDK has no upsert and
+// same-key uploads auto-rename (mirrors saveProfile in lib/profile).
+//
+// "Replace" (default) overwrites the canonical key and removes any prior key.
+// "Keep both" writes to a fresh timestamped key and leaves the previous file —
+// either way `generated_resume_url` points at this newest one, so the profile
+// link always opens the latest.
 export async function uploadGeneratedResume(
   userId: string,
   blob: Blob,
+  content: ResumeContent,
+  { previousKey = null, keepPrevious = false }: UploadGeneratedOptions = {},
 ): Promise<{ key: string | null; error: string | null }> {
-  const path = GENERATED_PATH(userId);
+  const path = keepPrevious
+    ? GENERATED_VERSION_PATH(userId)
+    : GENERATED_PATH(userId);
   try {
     const bucket = insforge.storage.from(RESUME_BUCKET);
     await bucket.remove(path);
@@ -122,11 +146,17 @@ export async function uploadGeneratedResume(
 
     const { error: dbError } = await insforge.database
       .from("profiles")
-      .update({ generated_resume_url: path })
+      .update({ generated_resume_url: path, generated_resume_content: content })
       .eq("id", userId);
     if (dbError) {
       console.error("[lib/resume-generator/persist]", dbError);
       return { key: null, error: "Could not save your generated resume." };
+    }
+
+    // Drop the superseded file only when replacing — and never the one we just
+    // wrote (the keys match on a same-key replace, where the upload overwrote it).
+    if (!keepPrevious && previousKey && previousKey !== path) {
+      await bucket.remove(previousKey);
     }
 
     return { key: path, error: null };

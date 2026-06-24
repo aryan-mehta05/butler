@@ -207,6 +207,9 @@ type Props = {
   // owns the work).
   onGenerate: (content: ResumeContent, density: Density) => void;
   generating: boolean;
+  // Header label — "Generate resume" (fresh draft) or "Edit resume" (08c, when
+  // reopened on an already-generated resume).
+  title?: string;
 };
 
 export function ResumeGenerateModal({
@@ -215,6 +218,7 @@ export function ResumeGenerateModal({
   onCancel,
   onGenerate,
   generating,
+  title = "Generate resume",
 }: Props): JSX.Element {
   const [state, setState] = useState<EditState>(() => seed(content));
   const [rewrite, setRewrite] = useState<boolean>(false);
@@ -320,7 +324,7 @@ export function ResumeGenerateModal({
   const showBadge = Boolean(previewUrl) && !previewStale && previewPages != null;
 
   return (
-    <Modal open onClose={onCancel} size="xl" title="Generate resume">
+    <Modal open onClose={onCancel} size="2xl" title={title}>
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-text-secondary">
