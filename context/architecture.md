@@ -148,23 +148,34 @@ InsForge DB write
 Revalidate or redirect
 ```
 
-### Agent Operations (API Routes)
+### Job discovery + matching (decoupled, feature 10b)
+
+The Find Jobs page is a job board: **discovery is ephemeral + cheap, matching is opt-in + the GPT
+cost surface.** They are two routes (the old single `app/api/agent/find` was removed).
 
 ```
-User clicks Find Jobs
+DISCOVERY (cheap, no GPT, no DB writes — a real job board)
+User searches / filters / pages
         ↓
-API route in app/api/agent/find
+POST /api/jobs/search   (Bearer auth; lib/adzuna.searchJobs)
         ↓
-Calls agent/adzuna.ts
+Adzuna returns a page of 20 results + total count   →   displayed (ephemeral)
+
+MATCHING (opt-in: toggle, or future select-&-match — the only GPT/DB-write path)
+User enables "Match to my resume" (or selects jobs)
         ↓
-Adzuna API returns job listings
+POST /api/agent/match   (Bearer auth, rate-limited; lib/job-matcher.scoreJobs)
         ↓
-GPT-4o scores each job against user profile
+One batched GPT-4o score of the chosen jobs (≤20) against the whole profile
         ↓
-Agent writes results to InsForge DB
+UPSERT those jobs into `jobs` by (user_id, adzuna_id)  — persist-on-action, no dupes
         ↓
-Page data revalidated
+agent_runs + agent_logs written; job_found fired; scores returned → merged into the board
 ```
+
+Persist-on-action keeps the `jobs` table = jobs the user acted on (not every search impression) and
+feeds features 12 (details) / 13 (research), which read a persisted job. The hourly per-user rate
+limit lives on `/api/agent/match` (the GPT cost), not on discovery.
 
 ### Company Research (API Routes)
 
@@ -264,6 +275,8 @@ URL saved to profiles table
 | run_id             | uuid        | References agent_runs — null if from URL input |
 | user_id            | uuid        | References profiles                            |
 | source             | text        | search / url                                   |
+| adzuna_id          | text        | Adzuna job id — natural dedup key (10b). Unique per user via `(user_id, adzuna_id)` index → matching upserts, never duplicates. Null for url-sourced jobs (NULLs distinct). |
+| posted_at          | timestamptz | When the job was POSTED on Adzuna (`created`) — the Date Posted column (10b) |
 | source_url         | text        | Original job listing URL                       |
 | external_apply_url | text        | Direct company apply URL                       |
 | title              | text        |                                                |
@@ -322,7 +335,7 @@ Access: authenticated users only, own files only. The single-resume constraint l
 - Callback page (`/auth/callback`) → SDK completes the exchange, then `getCurrentUser()` → redirect to /dashboard
 - On login → redirect to /dashboard
 - Session reads use `insforge.auth.getCurrentUser()` (NOT `getUser()`); logout uses `insforge.auth.signOut()`
-- **Server-side auth (later phases):** Server Actions / API routes that write scoped to `user_id` receive the access token from the client and use `createServerClient({ accessToken })` from `@insforge/sdk/ssr`. There is no shared server session cookie.
+- **Server-side auth (BUILT, feature 10):** authenticated API/agent routes read `Authorization: Bearer <jwt>` (`bearerFromRequest`), validate it with `verifyUser(token)`, and use `createInsforgeServer(token)` (`createServerClient({ baseUrl, anonKey, accessToken })` from `@insforge/sdk/ssr`) for RLS-as-user reads/writes. Per-request bearer token, no shared server session cookie. See `lib/insforge-server.ts` + the Decision checkpoint's feature-10 resolution.
 
 ### Decision checkpoint — client-session vs server-owned cookies
 
@@ -336,6 +349,8 @@ Before building auth, or any feature that gates routes / reads the session on th
 > **Feature-06 outcome (evaluated + deferred).** Feature 06 needed user-scoped writes and the migration was attempted, then **reversed after reading the installed `@insforge/sdk@1.4.0` source**: for our **browser OAuth (PKCE)** flow the migration can't cleanly capture a session on our domain — the browser client **auto-exchanges** `insforge_code` in its constructor (unconditional, single-use), the exchange leaves the **refresh token as an httpOnly cookie on InsForge's domain** (never ours), and `insforge.auth` exposes **no public token accessor**. So there's no verifiable way (without a deeper, live-tested solution) to hand a token/cookie to our server for OAuth users. **Decision: keep client-session; do user-scoped reads/writes on the authenticated browser client** (via `lib/<feature>.ts` data modules, e.g. `lib/profile.ts`). The migration remains the right answer for **Phase-3 agent API-route writes** (genuinely server-side) and is revisitable as a dedicated spike — the SDK *does* ship `@insforge/sdk/ssr` (`createServerClient`/`createBrowserClient`/`createRefreshAuthRouter`/`updateSession`/`setAuthCookies`); the open problem is purely the OAuth→our-domain handoff.
 
 > **Feature-07 reconfirmation (no public token getter).** Re-verified against `@insforge/sdk@1.4.0` types: `InsForgeClient` exposes only `setAccessToken(token)` (a **setter**) + `getHttpClient()`; `Auth`, `Realtime`, and `HttpClient` all hold `tokenManager`/`userToken` **private**. `TokenManager.getAccessToken()` is public but its instance is never surfaced. So a client can set a token but can't *read* the live one to forward to our server — the OAuth→our-domain handoff remains the blocker. **Consequence:** feature 07's resume-extraction route can't read Storage server-side, so the **client POSTs the PDF bytes** to a stateless route instead. That route is **unauthenticated** (client-session has no server token; `AuthGuard` is client-only) — safe for *data* (it reads no stored data, only bytes the caller already holds) but an open *cost* surface, mitigated by strict input caps. **Route auth** (this route + the Phase-3 agent routes) is the additional driver for the server-cookie migration.
+
+> **Feature-10 resolution — per-request Bearer token authenticates agent routes (no migration needed).** The blockers above are all about the *refresh-token → our-domain* handoff for a persistent server **cookie**. Authenticating a single API call needs less: just the **access token**, per request. Re-verified against `@insforge/sdk@1.4.0` + official docs: after `getCurrentUser()` the browser holds a live access token readable via `insforge.getHttpClient().getHeaders()` (public surface — `getSessionToken()` strips `Bearer `, returns null if it's the anon key). The browser sends `Authorization: Bearer <jwt>`; the route verifies it with `createServerClient({ accessToken }).auth.getCurrentUser()` (→ user or null) and uses that **same** server client for DB writes — `edgeFunctionToken` is placed in the normal `userToken` slot, so calls carry the user JWT and RLS resolves `auth.uid()` as that user. **So genuinely server-side, authenticated agent-route writes ARE achievable under client-session OAuth** — `lib/insforge-server.ts` (`createInsforgeServer`/`verifyUser`/`bearerFromRequest`) + `getSessionToken()`. This is the chosen pattern for all agent/API **route auth + writes** (feature 10 `/api/agent/find`; reuse for 13, and to retrofit the 07/08 cost surfaces). It is **not** the cookie migration: no persistent server session, no `proxy.ts`, no SSR route-gating change, and it sidesteps the OAuth-PKCE refresh-cookie problem entirely (the access token is short-lived and re-fetched per call; no refresh cookie on our domain is needed). **The full server-owned-cookie migration below is now only required for SSR-gated *page* rendering (server-reading the session in a Server Component / `proxy.ts` redirect) and LinkedIn token storage (Phase 6).**
 
 ### Migrating to server-owned cookies (future, only if the checkpoint says yes)
 

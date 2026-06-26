@@ -2,19 +2,42 @@ import type { JSX } from "react";
 import { Button } from "@/components/ui/Button";
 
 type Props = {
-  from: number;
-  to: number;
-  total: number;
+  page: number; // 1-based current page
+  perPage: number;
+  total: number; // Adzuna total count
+  onPageChange: (page: number) => void;
 };
 
-// Mock page tokens — real pagination (page count, current page, navigation) is
-// feature 11. "…" marks a gap between page numbers.
-const PAGES: (number | "…")[] = [1, 2, 3, "…", 8];
-const CURRENT_PAGE = 1;
+// Build a compact page-token list around the current page: 1 … p-1 p p+1 … last.
+function pageTokens(page: number, lastPage: number): (number | "…")[] {
+  if (lastPage <= 7) {
+    return Array.from({ length: lastPage }, (_, i) => i + 1);
+  }
+  const tokens: (number | "…")[] = [1];
+  const start = Math.max(2, page - 1);
+  const end = Math.min(lastPage - 1, page + 1);
+  if (start > 2) tokens.push("…");
+  for (let p = start; p <= end; p++) tokens.push(p);
+  if (end < lastPage - 1) tokens.push("…");
+  tokens.push(lastPage);
+  return tokens;
+}
 
-// Pagination footer for the jobs list. Rendered inside the table card. Buttons
-// are inert in feature 09 (wired to real data + navigation in feature 11).
-export function JobsPagination({ from, to, total }: Props): JSX.Element {
+// Pagination footer for the jobs list (feature 10b — real Adzuna paging). Renders
+// inside the table card. Page numbers + Prev/Next call onPageChange to refetch.
+export function JobsPagination({
+  page,
+  perPage,
+  total,
+  onPageChange,
+}: Props): JSX.Element | null {
+  if (total <= 0) return null;
+
+  const lastPage = Math.max(1, Math.ceil(total / perPage));
+  const from = (page - 1) * perPage + 1;
+  const to = Math.min(total, page * perPage);
+  const tokens = pageTokens(page, lastPage);
+
   return (
     <div className="flex flex-col gap-3 border-t border-border px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
       <p className="text-sm text-text-secondary">
@@ -24,11 +47,16 @@ export function JobsPagination({ from, to, total }: Props): JSX.Element {
       </p>
 
       <div className="flex items-center gap-1.5">
-        <Button variant="secondary" size="sm" disabled>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
           Previous
         </Button>
-        {PAGES.map((page, index) =>
-          page === "…" ? (
+        {tokens.map((token, index) =>
+          token === "…" ? (
             <span
               key={`gap-${index}`}
               className="px-2 text-sm text-text-muted"
@@ -38,16 +66,22 @@ export function JobsPagination({ from, to, total }: Props): JSX.Element {
             </span>
           ) : (
             <Button
-              key={page}
-              variant={page === CURRENT_PAGE ? "primary" : "secondary"}
+              key={token}
+              variant={token === page ? "primary" : "secondary"}
               size="sm"
-              aria-current={page === CURRENT_PAGE ? "page" : undefined}
+              aria-current={token === page ? "page" : undefined}
+              onClick={() => onPageChange(token)}
             >
-              {page}
+              {token}
             </Button>
           ),
         )}
-        <Button variant="secondary" size="sm">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={page >= lastPage}
+          onClick={() => onPageChange(page + 1)}
+        >
           Next
         </Button>
       </div>

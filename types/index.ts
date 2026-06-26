@@ -185,19 +185,22 @@ export type GptDraftOutput = {
 // Where a job came from. DB CHECK on jobs.source is 'search' | 'url'.
 export type JobSource = "search" | "url";
 
-// A row in the Find Jobs list. A display subset of the `jobs` table — feature 09
-// renders these from mock data; features 10/11 will produce them from the DB.
-// `foundAt` is the relative label shown in the DATE FOUND column (mocked now;
-// feature 11 will format it from the real found_at timestamp).
+// A row in the Find Jobs list. A display shape for both ephemeral discovery
+// results and persisted (matched) jobs (feature 10b). `id` is the Adzuna id for
+// ephemeral rows (stable React key) or the DB id once persisted. `matchScore` is
+// null until the job is matched against the profile (Match Score column shows
+// "—"). `postedAt` is the relative DATE POSTED label (from Adzuna `created` /
+// jobs.posted_at). `foundAt` is kept for the future Matched/Saved view.
 export type Job = {
   id: string;
   company: string;
   title: string;
   location: string;
   salary: string;
-  matchScore: number;
+  matchScore: number | null;
   source: JobSource;
-  foundAt: string;
+  postedAt: string;
+  foundAt?: string;
 };
 
 export type SelectOption = {

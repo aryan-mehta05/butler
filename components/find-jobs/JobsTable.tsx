@@ -6,6 +6,8 @@ import type { Job, JobSource } from "@/types";
 
 type Props = {
   jobs: Job[];
+  // Shown in place of rows when there are no jobs (initial load / empty result).
+  emptyMessage?: string;
 };
 
 const SOURCE_STYLES: Record<JobSource, { label: string; className: string }> = {
@@ -17,7 +19,10 @@ const thClass = `${labelClass} whitespace-nowrap px-6 py-3 text-left`;
 
 // The jobs list table. Rows get a hover state (the row → details navigation is
 // feature 12). The card shell + pagination footer are composed by the page.
-export function JobsTable({ jobs }: Props): JSX.Element {
+export function JobsTable({
+  jobs,
+  emptyMessage = "No jobs yet. Search above to discover roles matched to your profile.",
+}: Props): JSX.Element {
   return (
     <table className="w-full border-collapse text-left">
       <thead>
@@ -27,10 +32,20 @@ export function JobsTable({ jobs }: Props): JSX.Element {
           <th className={thClass}>Match Score</th>
           <th className={thClass}>Salary Est.</th>
           <th className={thClass}>Source</th>
-          <th className={thClass}>Date Found</th>
+          <th className={thClass}>Date Posted</th>
         </tr>
       </thead>
       <tbody>
+        {jobs.length === 0 ? (
+          <tr>
+            <td
+              colSpan={6}
+              className="px-6 py-12 text-center text-sm text-text-muted"
+            >
+              {emptyMessage}
+            </td>
+          </tr>
+        ) : null}
         {jobs.map((job) => {
           const source = SOURCE_STYLES[job.source];
           return (
@@ -55,7 +70,11 @@ export function JobsTable({ jobs }: Props): JSX.Element {
                 {job.title}
               </td>
               <td className="px-6 py-4">
-                <MatchScoreBar score={job.matchScore} />
+                {job.matchScore == null ? (
+                  <span className="text-sm text-text-muted">—</span>
+                ) : (
+                  <MatchScoreBar score={job.matchScore} />
+                )}
               </td>
               <td className="whitespace-nowrap px-6 py-4 text-sm text-text-secondary">
                 {job.salary}
@@ -68,7 +87,7 @@ export function JobsTable({ jobs }: Props): JSX.Element {
                 </span>
               </td>
               <td className="whitespace-nowrap px-6 py-4 text-sm text-text-muted">
-                {job.foundAt}
+                {job.postedAt}
               </td>
             </tr>
           );

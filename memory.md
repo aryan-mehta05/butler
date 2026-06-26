@@ -1,108 +1,119 @@
-# Memory — Feature 09 complete (Find Jobs Page — Full UI)
+# Memory — Features 10 + 10b complete (Find Jobs = authenticated job board)
 
 Last updated: 2026-06-26
 
-> Supersedes the 08/08c memory. Features through 08c are committed; **09 (this
-> session) is not yet committed** — user commits manually. Full per-feature
+> Supersedes the feature-09 memory. Features through 08c are committed; **09, 10,
+> and 10b are NOT yet committed** — user commits manually. Full per-feature
 > decision log lives in `context/progress-tracker.md`.
 
 ## Where the project is
 
-- **Phase 3 started. Feature 09 (Find Jobs Page — Full UI) is complete** —
-  `/find-jobs` (was a `ComingSoon` stub) now renders the full `find-jobs.png`
-  mockup with **mock data, no logic** (feature-05 playbook).
-- **Next: feature 10 — Adzuna Job Discovery**, then 11 (filter/sort/pagination).
-- Auth still **client-session** (no `proxy.ts`). `/dashboard` still `ComingSoon`.
+- **Phase 3. Feature 10 (Adzuna Job Discovery) and 10b (Find Jobs as a job board)
+  are complete.** `/find-jobs` is a real, authenticated job board: live Adzuna
+  search with filters + pagination, and resume/profile matching as an **opt-in**
+  feature.
+- **Next: feature 11** — the deferred full LinkedIn-grade filter suite + the
+  select-&-bulk-match UI (both provisioned; see below).
+- Auth still **client-session** for pages (`AuthGuard`); agent **routes** are now
+  authenticated via a per-request Bearer token (see Decisions). `/dashboard` still
+  a `ComingSoon` stub.
 
-## What was built THIS session (feature 09)
+## What was built (this session)
 
-All **server components, no client state** (native/uncontrolled inputs + selects,
-inert actions). No new deps. Files:
+**Feature 10 (then largely superseded by 10b):** the per-request Bearer-token
+server-auth pattern + the first authenticated agent route.
 
-- **`lib/utils.ts`** (new) — `MATCH_THRESHOLD = 70` (was documented in
-  code-standards but the file didn't exist) + `matchScoreColor(score)`
-  (tier→`bg-*`).
-- **`types/index.ts`** — added `Job` + `JobSource` ("search" | "url") display
-  types.
-- **`components/find-jobs/`** (new dir): `SearchControls.tsx` (Job Title +
-  Location search-prefixed inputs + Find Jobs button + green success banner),
-  `JobFilters.tsx` (filter input + All Matches + Match Score compact native
-  selects), `MatchScoreBar.tsx` (reusable bar + %), `JobsTable.tsx` (`<table>`:
-  COMPANY·ROLE·MATCH SCORE·SALARY EST.·SOURCE·DATE FOUND + source badges),
-  `JobsPagination.tsx` (footer, Button-based page controls).
-- **`app/(protected)/find-jobs/page.tsx`** — server page; `MOCK_JOBS` (6 rows
-  from the mockup); page shell `max-w-7xl px-6 py-8 md:px-8` + `sr-only` h1;
-  composes the **bespoke table-card shell** (`overflow-hidden rounded-2xl border
-  bg-surface shadow-…`) around JobsTable + JobsPagination; "Jobs by Adzuna"
-  credit below.
+**Feature 10b — the current design.** Decoupled discovery from AI matching.
+- `lib/insforge-server.ts` — `createInsforgeServer(token)`, `verifyUser(token)`,
+  `bearerFromRequest(req)` (per-request bearer server client).
+- `getSessionToken()` in `lib/insforge-client.ts` (reads the browser's access
+  token via `insforge.getHttpClient().getHeaders()`).
+- `lib/adzuna.ts` — `searchJobs(filters)` → `{ jobs: DiscoveredJob[], count }`
+  (filters object, page in URL path, `max_days_old`, `sort_by`, `results_per_page`
+  = 20), `detectCountry`, `formatSalary`, `toDiscoveredJob`.
+- `lib/job-matcher.ts` — `scoreJobs(jobs: ScorableJob[], profile)` (flat shape,
+  one batched GPT-4o call, whole-profile serialized).
+- `lib/jobs.ts` — `searchJobs` (client → discovery route), `matchJobs` (client →
+  match route, returns scores by adzuna_id), `loadJobs` (kept, unused on board),
+  `discoveredToDisplay`/`toDisplayJob`.
+- `app/api/jobs/search/route.ts` (NEW) — ephemeral discovery: Bearer auth, **no
+  GPT, no DB writes**, returns a page + Adzuna `count`.
+- `app/api/agent/match/route.ts` (NEW) — Bearer auth + hourly rate limit (the GPT
+  cost surface); scores ≤20 jobs, **upserts by `(user_id, adzuna_id)`**, writes
+  `agent_runs`/`agent_logs`, fires `job_found`.
+- Deleted `app/api/agent/find/route.ts` (the old coupled route).
+- UI: `FindJobsView` (reworked orchestrator), `SearchControls` (match toggle +
+  banner), `JobFilters` (prop-driven, wired), `JobsPagination` (real paging),
+  `JobsTable` (Date Posted column, muted "—" for unscored).
+- Schema (via `run-raw-sql`, verified live): `jobs.adzuna_id text`,
+  `jobs.posted_at timestamptz`, `CREATE UNIQUE INDEX jobs_user_adzuna_uniq ON
+  jobs (user_id, adzuna_id)`.
+- Types: `Job.matchScore` is now `number | null`; added `Job.postedAt`;
+  `Job.foundAt` optional.
 
-## Decisions made (09)
+## Decisions made
 
-- **Columns (user's call):** mockup's 5 columns **+ SOURCE badge** (build-plan)
-  **+ "Jobs by Adzuna" credit** (project-overview). Mockup omits both; user opted
-  in. `source` is in the `Job` type regardless.
-- **Match-score bar tiers matched to the MOCKUP and the docs reconciled to it:**
-  **≥90 `bg-success` / 80–89 `bg-info` / <80 `bg-warning`** (reproduces 94/96/91
-  green, 88/85 blue, 72 orange). This **supersedes** the prior conflicting
-  `ui-rules.md` + `ui-tokens.md` rules — both were updated. Centralized in
-  `matchScoreColor()`. Distinct from `MATCH_THRESHOLD = 70` (strong-match filter
-  cutoff).
-- **Source badges:** Search `bg-accent-muted text-accent`; URL
-  `bg-surface-secondary text-text-secondary` (added Search row to ui-tokens). All
-  mock rows `search`; URL style implemented for 11.
-- **Table card = bespoke shell, NOT `<Card>`** (its `p-6` breaks full-width
-  header bg + row borders); `overflow-hidden` clips the header bg to rounded
-  corners. `MatchScoreBar` uses a data-driven `style={{ width }}` — the one
-  allowed inline style.
-- **Server-only, no PostHog** — events (`job_search_started`/`job_found`) + real
-  interactivity are 10/11.
+- **Per-request Bearer token authenticates agent routes WITHOUT the cookie
+  migration.** Browser sends its access token; the route verifies via
+  `createServerClient({ accessToken }).auth.getCurrentUser()` and writes DB rows
+  as that user (RLS satisfied). The proxy.ts/server-cookie migration is now only
+  needed for SSR-gated *pages* + LinkedIn token storage. (Corrects the earlier
+  "no way to give the server a token" conclusion.)
+- **Discovery ⟂ matching.** Discovery (`/api/jobs/search`) is cheap + ephemeral
+  (no GPT, no writes). Matching (`/api/agent/match`) is the only GPT + write path,
+  rate-limited, opt-in (toggle now; select-&-match later).
+- **Ephemeral + persist-on-action.** Search results are displayed, not saved; a
+  job is persisted only when matched (later: details/research), upserted by
+  `adzuna_id` so re-matching never duplicates. Avoids table bloat; feeds 12/13.
+- **Cost-abuse hardening:** both routes 401 before any spend (curl-verified);
+  hourly per-user match limit (429); bounded inputs/results/tokens.
+- **Batched scoring:** one GPT call per match (profile serialized once).
+- **Date Posted replaces Date Found** on the live board (every fresh result's
+  found-time is ~now). `found_at` still stored for matched jobs.
+- Match-score colors / `MATCH_THRESHOLD = 70` unchanged (`lib/utils.ts`).
 
-## Carry-forward facts that still bite (from earlier features)
+## Problems solved
 
-- **Client-session auth, no server token.** All user-scoped DB/storage runs on
-  the authenticated browser client in `lib/*.ts`. `/api/resume/*` routes are
-  stateless, unauthenticated cost surfaces. Server-cookie migration deferred —
-  but **feature 10's `/api/agent/find` is the first genuinely server-side write**
-  (creates `agent_runs`/`jobs` rows), so the server-token problem must be
-  solved/decided in 10 (see `architecture.md` Decision checkpoint + memory
-  `auth-server-cookie-migration`).
-- **GUARDRAIL (memory `agents-read-profile-broadly`):** features 10 (matcher) +
-  13 (research) must import `lib/serialize-profile.ts`
-  (`serializeProfileForPrompt`) — serialize the WHOLE profile into GPT prompts,
-  never cherry-pick columns. User called this "extremely important."
-- **Adzuna invariant:** always include `category=it-jobs`; `jobs.source` only
-  ever 'search'/'url' (CHECK).
-- **Storage has no upsert** → `remove()` then `upload()`. Tailwind is **v4**
-  (AGENTS.md says 3.4 — follow the code). No hardcoded hex / raw Tailwind colors
-  — tokens only. lucide-react icons; `components/ui/` primitives only.
+- **Getting the access token client-side** (docs said "no public token
+  accessor"): use `insforge.getHttpClient().getHeaders()["Authorization"]` after
+  `getCurrentUser()`; fail closed if it equals the anon key.
+- **Server-side writes as the user**: `createServerClient({ accessToken })` puts
+  the token in the normal `userToken` slot → RLS `auth.uid()` resolves; upsert
+  with `onConflict: "user_id,adzuna_id"`.
+- **Stale Next type error after deleting a route**: `.next/types` referenced the
+  deleted `find` route — a fresh `next build` regenerates it (not a code error).
+- **No-duplicate re-match**: unique index `(user_id, adzuna_id)` (NULLs distinct,
+  so url-sourced jobs with null adzuna_id are unaffected).
 
-## Verification status
+## Current state
 
-- `tsc`, `eslint`, `next build` all clean (09); `/find-jobs` prerenders Static
-  (confirms server components render without error).
-- **Live page needs a logged-in eyeball** — AuthGuard gates it client-side; can't
-  render the visuals headless. User confirmed it "looks great" in their own
-  session.
+- `tsc`, `eslint`, `next build` all clean. Routes `/api/jobs/search` +
+  `/api/agent/match` registered; old `find` removed.
+- Both auth gates return 401 with no/bogus token — **no Adzuna/GPT spend**
+  (curl-verified). Schema columns + index confirmed live.
+- **Needs a logged-in eyeball** (AuthGuard gates the page client-side): the live
+  board UX (search → results → toggle/match → scores fill → pagination → date
+  filter) and the no-duplicate re-match + PostHog events.
+- `/imprint` + this `/remember save` done. Docs updated: architecture,
+  library-docs, progress-tracker, ui-registry, memory (`find-jobs-architecture`).
 
 ## Next session starts with
 
-**Feature 10 — Adzuna Job Discovery.** `POST /api/agent/find` (jobTitle,
-location) → Adzuna (`category=it-jobs`, country-detect from location, default
-'us') → GPT-4o scores each vs profile (use `serialize-profile.ts`) → write
-`agent_runs` + `jobs` rows → return summary. Wire `job_search_started` (client) +
-`job_found` (server). Then replace the page's `MOCK_JOBS` + static success
-banner/pagination with real data (feature 11 owns filter/sort/pagination).
-**First feature needing real server-side writes → resolve the client-session
-token gap / server-cookie decision here.**
+**Feature 11** — both deferred pieces, already provisioned:
+1. **Full filter suite** (LinkedIn-grade): salary, distance, job type, advanced
+   keyword. One-line adds — a param in `lib/adzuna.searchJobs(filters)` + a
+   control in `components/find-jobs/JobFilters.tsx`.
+2. **Select-&-bulk-match (#7):** row checkboxes + a "Match selected" action that
+   calls the existing `POST /api/agent/match` with the selected subset (no backend
+   change — it already accepts an arbitrary jobs array, ≤20).
+Optionally: a Matched/Saved jobs view using the kept `loadJobs`.
 
-## Open questions / deferred
+## Open questions
 
-- **Server-cookie migration** finally forced (or worked around) in feature 10 for
-  agent-route DB writes.
-- **Row → job-details navigation** (`/find-jobs/[id]`) is feature 12; rows have
-  hover but no link yet.
-- **Refactor backlog** (in progress-tracker): extract `components/ui/Popover.tsx`;
-  add a `--shadow-card` token (card shadow now copy-pasted in 3 places);
-  standardize page max-width on `max-w-7xl`.
-- Pop-up blocker on generated-PDF auto-open (06c/08c carryover); pro-summary
-  field + `/profile` IA restructure (Phase 8); multi-resume CRUD (Phase 8/9).
+- **Date Found vs Date Posted:** I replaced "Date Found" with "Date Posted" on the
+  board; user may want both columns — confirm.
+- **Retrofit the older cost surfaces:** the feature-07 extract + feature-08
+  draft/generate routes are still unauthenticated cost surfaces — apply the same
+  Bearer-token gate when convenient.
+- **agent_runs semantics:** discovery no longer creates runs; only matching does.
+  Fine for now; revisit if a search-history view is wanted.

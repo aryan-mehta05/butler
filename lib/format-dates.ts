@@ -76,3 +76,30 @@ export function formatDateRange(item: {
 export function degreeLabel(value: string): string {
   return DEGREE_OPTIONS.find((o) => o.value === value)?.label ?? value;
 }
+
+// Human "time ago" label for the Find Jobs DATE FOUND column (feature 10). Takes
+// an ISO timestamp (jobs.found_at) and returns "Just now" / "2 hours ago" /
+// "Yesterday" / "3 days ago" / a date for older entries. Falls back to the raw
+// string if it can't be parsed.
+export function relativeTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return iso;
+
+  const diffMs = Date.now() - then;
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 30) return `${days} days ago`;
+
+  return new Date(then).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}

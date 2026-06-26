@@ -47,20 +47,49 @@ export const insforge = createClient({ baseUrl, anonKey });
 ```
 
 ```typescript
-// lib/insforge-server.ts — server context (added in Phase 2 when first needed)
-// Access token is passed in from the client; there is no shared server session cookie.
+// lib/insforge-server.ts — server context (BUILT in feature 10). Per-request
+// bearer token, NOT a shared server session cookie. The browser sends its access
+// token as `Authorization: Bearer <jwt>`; we build a short-lived server client
+// around THAT token, so InsForge resolves auth.uid() from it and RLS treats every
+// read/write as the authenticated user. (Verified against @insforge/sdk@1.4.0:
+// createServerClient puts the token in the normal userToken slot, so DB calls
+// carry the user JWT — not the anon key.)
 import { createServerClient } from "@insforge/sdk/ssr";
 
-export function createInsforgeServer(accessToken?: string) {
-  return createServerClient({ accessToken });
+const baseUrl = process.env.NEXT_PUBLIC_INSFORGE_URL!;
+const anonKey = process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!;
+
+export function createInsforgeServer(accessToken: string) {
+  return createServerClient({ baseUrl, anonKey, accessToken });
+}
+
+// Auth gate: validate a bearer token (hits InsForge /api/auth/sessions/current)
+// and return the verified user, or null → caller returns 401 BEFORE any spend.
+export async function verifyUser(accessToken: string) {
+  const { data, error } = await createInsforgeServer(accessToken).auth.getCurrentUser();
+  return error || !data?.user ? null : { id: data.user.id, email: data.user.email };
+}
+```
+
+```typescript
+// Client side (lib/insforge-client.ts): read the token to send to our routes.
+// getCurrentUser() refreshes the in-memory token first; getHeaders() is the only
+// public surface that exposes the Authorization header (falls back to the anon
+// key, so treat an anon-key match as "not signed in").
+export async function getSessionToken(): Promise<string | null> {
+  const { data } = await insforge.auth.getCurrentUser();
+  if (!data?.user) return null;
+  const token = insforge.getHttpClient().getHeaders()["Authorization"]?.replace(/^Bearer\s+/i, "");
+  return token && token !== anonKey ? token : null;
 }
 ```
 
 **Rules:**
 
 - Browser client — Client Components, browser-side auth state, realtime subscriptions
-- Server client — API routes / Server Actions / agent functions, created with the caller's access token
-- Always scope every query to `user_id`
+- **Server client — authenticated API/agent routes: read the bearer with `bearerFromRequest(req)`, `verifyUser(token)` (→ 401 on null), then `createInsforgeServer(token)` for RLS-as-user reads/writes. The verified `user.id` is authoritative — never trust a `userId` from the request body.** This per-request bearer pattern is the chosen path for agent-route writes; it is NOT the server-owned-cookie + `proxy.ts` migration (still deferred, only for SSR-gated pages + LinkedIn token storage). See `architecture.md` Decision checkpoint.
+- This **supersedes** the earlier "user-scoped writes can only run on the browser client" note for *authenticated routes* — that remains true only for routes that don't receive a token (the feature-07/08 cost surfaces, until retrofitted).
+- Always scope every query to `user_id` (and rely on RLS as the real boundary)
 
 ---
 
@@ -185,41 +214,53 @@ setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000); // keep alive for the 
 
 **Check first:** Check AGENTS.md for an installed Adzuna skill. If none exists — use this file and the official Adzuna API docs.
 
-### Job Search
+### Job Search (feature 10b — filters, pagination, ephemeral)
+
+> **Reality (10b):** discovery is **ephemeral + decoupled from scoring**. `lib/adzuna.searchJobs` takes
+> a **`SearchFilters` object** (not positional args), paginates via the **page number in the URL path**
+> (`/search/{page}`), returns **`{ jobs: DiscoveredJob[], count }`** (Adzuna's total `count` drives
+> pagination), and is called only by the **discovery route `POST /api/jobs/search`** (no GPT, no DB
+> writes). `lib/adzuna.toDiscoveredJob` maps a raw `AdzunaJob` → the flat `DiscoveredJob` the client +
+> match route use (so matching can persist without re-fetching Adzuna).
 
 ```typescript
-// lib/adzuna.ts
+// lib/adzuna.ts (server-only)
+export type SearchFilters = {
+  jobTitle: string; location: string; country?: AdzunaCountry;
+  page?: number;            // default 1 → /search/{page}
+  resultsPerPage?: number;  // default 20
+  maxDaysOld?: number;      // Adzuna max_days_old — "posted within N days"
+  sortBy?: "relevance" | "date" | "salary";  // Adzuna sort_by
+  // PROVISIONED for feature 11's full suite (one-line adds): salaryMin, distance,
+  // full_time, part_time, contract, permanent.
+};
+
 export async function searchJobs(
-  jobTitle: string,
-  location: string,
-  country: string = "us",
-): Promise<AdzunaJob[]> {
+  f: SearchFilters,
+): Promise<{ jobs: DiscoveredJob[]; count: number }> {
   const params = new URLSearchParams({
-    app_id: process.env.ADZUNA_APP_ID!,
-    app_key: process.env.ADZUNA_APP_KEY!,
-    what: jobTitle,
-    category: "it-jobs", // always filter to IT jobs
-    results_per_page: "10",
+    app_id: process.env.ADZUNA_APP_ID!, app_key: process.env.ADZUNA_APP_KEY!,
+    what: f.jobTitle, category: "it-jobs", // always
+    results_per_page: String(f.resultsPerPage ?? 20),
     "content-type": "application/json",
   });
-
-  // Only add where if location is provided
-  if (location) {
-    params.set("where", location);
-  }
-
-  const response = await fetch(
-    `https://api.adzuna.com/v1/api/jobs/${country}/search/1?${params}`,
+  if (f.location.trim()) params.set("where", f.location.trim());   // omit when empty
+  if (f.maxDaysOld) params.set("max_days_old", String(f.maxDaysOld));
+  if (f.sortBy) params.set("sort_by", f.sortBy);
+  const res = await fetch(
+    `https://api.adzuna.com/v1/api/jobs/${f.country ?? "us"}/search/${Math.max(1, f.page ?? 1)}?${params}`,
   );
-
-  if (!response.ok) {
-    throw new Error(`Adzuna API error: ${response.status}`);
-  }
-
-  const data = await response.json();
-  return data.results || [];
+  if (!res.ok) throw new Error(`Adzuna API error: ${res.status}`);
+  const data = await res.json();                       // { results, count }
+  return { jobs: (data.results ?? []).map(toDiscoveredJob), count: data.count ?? 0 };
 }
 ```
+
+**Server-side filters (re-query Adzuna):** `what`, `where` + `distance`, `max_days_old` (date posted),
+`salary_min`/`salary_max`, `full_time`/`part_time`/`contract`/`permanent` (job type), `sort_by`
+(`relevance`/`date`/`salary`). **Client-side refinements** (text filter, match tier) filter the current
+page in `FindJobsView` — they never re-query. Response includes `count` = total matching results →
+"Showing X–Y of N" + page controls.
 
 ### Response Shape
 
@@ -242,30 +283,29 @@ type AdzunaJob = {
 };
 ```
 
-### Saving Jobs to DB
+### Saving Jobs to DB — persist-on-action (10b)
+
+> **Reality (10b): discovery does NOT save jobs.** A job is written only when the user **matches** it
+> (later: opens details / researches), in **`POST /api/agent/match`**, via **upsert keyed on
+> `(user_id, adzuna_id)`** so re-matching the same job updates it instead of duplicating. Store
+> `adzuna_id` (the dedup key) and `posted_at` (Adzuna `created` → the Date Posted column).
 
 ```typescript
-// Map Adzuna result to jobs table
-const jobRecord = {
-  user_id: userId,
-  run_id: runId,
-  source: "search", // always 'search' for Adzuna jobs
-  source_url: job.redirect_url,
-  external_apply_url: job.redirect_url,
-  title: job.title,
-  company: job.company.display_name,
-  location: job.location.display_name,
-  salary: job.salary_min
-    ? `$${Math.round(job.salary_min / 1000)}k - $${Math.round(job.salary_max! / 1000)}k`
-    : null,
-  job_type: job.contract_type || "fulltime",
-  about_role: job.description, // Adzuna returns snippet — used as description
-  match_score: scoredJob.matchScore,
-  match_reason: scoredJob.matchReason,
-  matched_skills: scoredJob.matchedSkills,
-  missing_skills: scoredJob.missingSkills,
+// In the match route, after scoreJobs(...), upsert the chosen DiscoveredJobs:
+const rows = discovered.map((j, i) => ({
+  user_id: user.id, run_id: runId,
+  adzuna_id: j.adzunaId,                 // natural dedup key
+  source: "search",                      // always 'search' for Adzuna jobs
+  source_url: j.sourceUrl, external_apply_url: j.sourceUrl,
+  title: j.title, company: j.company, location: j.location,
+  salary: j.salary, job_type: j.jobType || "fulltime",
+  about_role: j.aboutRole,               // Adzuna snippet
+  posted_at: j.createdAt,                // Adzuna `created` (Date Posted)
+  match_score: scored[i].matchScore, match_reason: scored[i].matchReason,
+  matched_skills: scored[i].matchedSkills, missing_skills: scored[i].missingSkills,
   found_at: new Date().toISOString(),
-};
+}));
+await db.database.from("jobs").upsert(rows, { onConflict: "user_id,adzuna_id" }).select(...);
 ```
 
 **Rules:**
@@ -273,6 +313,11 @@ const jobRecord = {
 - Always include `category=it-jobs` — never search Adzuna without this filter
 - Never pass `where` if location is empty — omit the parameter entirely
 - `source` is always `'search'` for Adzuna jobs — never any other value
+- **Discovery (`/api/jobs/search`) never writes the DB and never calls GPT** — it's ephemeral; only
+  **matching (`/api/agent/match`)** persists (upsert by `user_id,adzuna_id`) + scores. Rate-limit the
+  match route (GPT cost), not discovery.
+- The matcher (`lib/job-matcher.scoreJobs`) takes a flat `ScorableJob` ({title, company, location,
+  description}), not Adzuna's nested shape — `aboutRole` → `description`.
 - `salary_is_predicted: "1"` means Adzuna estimated the salary — this is normal
 - Adzuna description is a snippet — GPT-4o scores from it, not a full description
 - Default country to `'us'` — support `gb`, `au`, `ca` as alternatives
