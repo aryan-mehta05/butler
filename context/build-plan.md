@@ -260,7 +260,7 @@ Wire filter tabs, sort dropdown, text search, and pagination to real InsForge DB
 - Sort by Oldest — order by found_at ascending
 - Text search — filter by company name or job title (case insensitive)
 - Pagination — 20 jobs per page, total count shown
-- All types of LinkedIn type filters for jobs
+- All types of LinkedIn type filters for jobs (eg: Experience Level, Company, Employment Type, Remote toggle, etc.). Add any other useful filters you can think of
 
 ---
 
