@@ -156,14 +156,15 @@ Used for: primary buttons, active nav items, match score bars, tailored badge, f
 
 ### Match Score Colors
 
-Match score bars and indicators use gradient stops based on score range:
+Match-score bar fills are tiered by score, **matched to the `find-jobs.png` mockup** (feature 09). The single source of truth is `matchScoreColor(score)` in `lib/utils.ts` — never hardcode the tiers or thresholds; import the helper.
 
-| Score Range | Color  | Token                                  |
-| ----------- | ------ | -------------------------------------- |
-| 90-100%     | Green  | `text-success` / `bg-success-lightest` |
-| 70-89%      | Green  | `text-success` / `bg-success-light`    |
-| 50-69%      | Orange | `text-warning`                         |
-| Below 50%   | Gray   | `text-text-muted`                      |
+| Score Range | Color  | Bar fill token |
+| ----------- | ------ | -------------- |
+| 90-100%     | Green  | `bg-success`   |
+| 80-89%      | Blue   | `bg-info`      |
+| Below 80%   | Orange | `bg-warning`   |
+
+> These tiers (a **visual** indicator) are distinct from `MATCH_THRESHOLD = 70` (the "strong match" filter/banner cutoff, also in `lib/utils.ts`). The bar track is `bg-border-light`; the `{score}%` number stays `text-text-primary` (only the bar is colored).
 
 ### Profile Completion Colors
 
@@ -187,10 +188,13 @@ The profile "needs attention" card (`CompletionIndicator`) is color-tiered by co
 
 ### Source Badges
 
+Pill badge (`rounded-full px-2.5 py-0.5 text-xs font-medium`). `jobs.source` is `search` | `url` today; LinkedIn arrives in Phase 6.
+
 | Source   | Background             | Text                  |
 | -------- | ---------------------- | --------------------- |
-| LinkedIn | `bg-linkedin-light`    | `text-linkedin`       |
+| Search   | `bg-accent-muted`      | `text-accent`         |
 | URL      | `bg-surface-secondary` | `text-text-secondary` |
+| LinkedIn | `bg-linkedin-light`    | `text-linkedin`       |
 
 ### Status Badges
 

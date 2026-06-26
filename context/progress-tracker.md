@@ -6,9 +6,9 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ## Current Status
 
-**Phase:** Phase 2 — Profile Page
-**Last completed:** 08c Edit-generated-resume + wider modal (Edit button beside the generated-resume link reopens the same modal on the *stored* `ResumeContent` — no GPT re-draft; new `profiles.generated_resume_content jsonb`; keep-both-vs-replace confirm on re-generate; generate/edit modal widened to `Modal size="2xl"`. tsc + eslint + build clean; live draft→edit→finalize flow needs a logged-in eyeball.)
-**Next:** 09 Find Jobs Page — Full UI (Phase 3). NOTE for 10/13: the whole-profile prompt serializer now exists at `lib/serialize-profile.ts` — reuse it (guardrail `agents-read-profile-broadly`), do not cherry-pick columns.
+**Phase:** Phase 3 — Find Jobs Page
+**Last completed:** 09 Find Jobs Page — Full UI (mock data, no logic). `/find-jobs` (was a `ComingSoon` stub) now renders the full mockup: a search card (Job Title + Location + Find Jobs + green "Found 8 jobs and saved 4 strong matches." banner), a filter bar (filter input + All Matches + Match Score dropdowns), and a jobs table card (COMPANY · ROLE · MATCH SCORE · SALARY EST. · SOURCE · DATE FOUND + pagination footer), with a "Jobs by Adzuna" credit below. Built as **server components + native inputs** (no client state). New `lib/utils.ts` (`MATCH_THRESHOLD`, `matchScoreColor`), `types.Job`/`JobSource`, and `components/find-jobs/*` (SearchControls, JobFilters, MatchScoreBar, JobsTable, JobsPagination). tsc + eslint + build clean; live page needs a logged-in eyeball (client-session — AuthGuard gates it).
+**Next:** 10 Adzuna Job Discovery (Phase 3). NOTE for 10/13: the whole-profile prompt serializer exists at `lib/serialize-profile.ts` — reuse it (guardrail `agents-read-profile-broadly`), do not cherry-pick columns. Wire `job_search_started` (client) + `job_found` (server) per `code-standards.md`; replace `MOCK_JOBS` in the page + the static success banner/pagination with real DB data; add the Adzuna country detection.
 
 > ✅ **OAuth unblocked (2026-06-10):** `http://localhost:3000/auth/callback` is now in **InsForge dashboard → Auth → allowed redirect URLs**, and the admin `NEXT_PUBLIC_INSFORGE_API_KEY` was removed from `.env.local` (only the URL + anon key remain). The OAuth round-trip can now be tested locally. (Add the production callback URL when deploying.)
 
@@ -34,7 +34,7 @@ Update this file after every completed feature. Any AI agent reading this should
 
 ### Phase 3 — Find Jobs Page
 
-- [ ] 09 Find Jobs Page — Full UI
+- [x] 09 Find Jobs Page — Full UI
 - [ ] 10 Adzuna Job Discovery
 - [ ] 11 Filter + Sort + Pagination
 
@@ -181,6 +181,15 @@ Update this file after every completed feature. Any AI agent reading this should
   - **architecture.md doc-debt fixed** (was never updated for 08): `profiles` now lists `generated_resume_url` + `generated_resume_content`, the Storage table lists the generated + versioned keys, and `resume_pdf_url`/`generated_resume_url` are correctly described as **keys, not URLs** (06c).
   - Verified: `tsc`, `eslint`, `next build` all clean. The live draft→edit→finalize + keep-both flow needs a logged-in eyeball.
 
+- **Find Jobs Page — Full UI (feature 09, 2026-06-26)** — first Phase-3 feature; `/find-jobs` (was `ComingSoon`) built to the `find-jobs.png` mockup with **mock data, no logic** (feature-05 playbook). No new deps. Decisions:
+  - **Server components + native inputs, no client state.** The whole page (`app/(protected)/find-jobs/page.tsx` + the five `components/find-jobs/*`) is server-rendered; inputs/dropdowns are native + uncontrolled (typeable/selectable in the browser, no React state), Find Jobs is inert. Real search/filter/sort/pagination is features 10/11. Mirrors feature 05's "mock UI, inert actions". (The page prerenders Static; AuthGuard still gates it client-side.)
+  - **Columns — design + build-plan reconciled (user's call):** built the mockup's 5 columns **plus** the build-plan's **SOURCE badge** column → `COMPANY · ROLE · MATCH SCORE · SALARY EST. · SOURCE · DATE FOUND`, **plus** the project-overview **"Jobs by Adzuna" credit** under the list. The mockup omits both; the user opted to include them. `source` is also in the `Job` type regardless (ready for 11/12).
+  - **Match-score bar tiers matched to the MOCKUP, and the docs reconciled to it.** The design shows 94/96/91 **green**, 88/85 **blue**, 72 **orange** → tiers are **≥90 `bg-success` / 80–89 `bg-info` / <80 `bg-warning`**. This **supersedes** the prior (conflicting) doc rules — `ui-rules.md` said 80–100 green/60–79 blue/<60 orange and `ui-tokens.md` said 90–100 & 70–89 green/50–69 orange/<50 gray; **both were updated** to the mockup tiers. Centralized in `lib/utils.ts` → `matchScoreColor(score)` (literal `bg-*` strings, Tailwind-v4-scannable). Note: the bar tiers (visual) are distinct from `MATCH_THRESHOLD = 70` (the "strong match" filter/banner threshold) — both now live in `lib/utils.ts` (the latter was documented in `code-standards.md` but the file didn't exist; created now).
+  - **Source badges:** Search → `bg-accent-muted text-accent`; URL → `bg-surface-secondary text-text-secondary` (added a Search row to `ui-tokens.md` → Source Badges; URL kept; LinkedIn stays Phase 6). All mock rows are `search` (Adzuna); the URL style is implemented for 11.
+  - **Table card construction:** the table card is a **bespoke `overflow-hidden rounded-2xl border bg-surface shadow-…` shell** (NOT the `<Card>` primitive, whose `p-6` would break the full-width header bg + row borders). The page owns the shell and composes `JobsTable` (header + rows) + `JobsPagination` (border-t footer) inside it. `JobsTable` is a real `<table>` (tabular data; mobile out of scope). `MatchScoreBar` uses a data-driven `style={{ width }}` — the one acceptable inline style (a % can't be a token class), colors stay token classes.
+  - **Deferred to later features (noted, not built):** rows have a hover state but **no link** (job-details `/find-jobs/[id]` is feature 12); the success banner + "1 to 6 of 24" pagination + page tokens `[1,2,3,…,8]` are **static mock** (real counts/relative-dates/navigation are 10/11); company logos are gray `Building2` placeholder tiles; added an `sr-only` h1 for a11y (the mockup has no visible page heading — consistent with `/profile`). No PostHog in 09 (events are 10/11).
+  - Verified: `tsc`, `eslint`, `next build` all clean (`/find-jobs` → Static). Live page needs a logged-in eyeball.
+
 > **Phase-3 reminder — server-cookie migration:** still the right answer for server-side agent writes (features 10/13), **route auth (the feature-07 extract route + the feature-08 draft/generate routes — all unauthenticated cost surfaces)**, and LinkedIn token storage (Phase 6). Tracked for a viability spike then. See `architecture.md` Decision checkpoint, memory `auth-server-cookie-migration`, and `memory.md`.
 
 ---
@@ -244,3 +253,7 @@ User reviewed 06b (green) and flagged future work — recorded in `build-plan.md
 ### Refactor backlog (auto-capture during future UI work)
 
 - **Extract `components/ui/Popover.tsx`.** The popover shell + search header + outside-click wiring is copy-pasted across `Combobox`, `MultiSelect`, `PhoneField`, `MonthYearPicker` (consistent today, not drift). When a 5th popover is built — or one of these is next substantially edited — auto-extract a shared, adaptable `Popover` primitive and refactor the four onto it. Exact shell classes + directive are recorded in `ui-registry.md` (Shared primitives → "Popover shell").
+
+- **Card shadow string is now copy-pasted (flagged during 09 imprint).** The token card shadow `shadow-[0px_1px_3px_rgba(0,0,0,0.1),0px_1px_2px_-1px_rgba(0,0,0,0.1)]` is hardcoded in `Card.tsx` **and** repeated in feature 09's `JobFilters` (bespoke `p-4` card) + the page's table-card shell (both can't use `<Card>` — its `p-6` breaks their layout). Consistent today, but 3 copies = drift risk. When a 4th bespoke card needs it — or when the card shadow is next touched — add a **`--shadow-card` `@theme` token** in `globals.css` (→ `shadow-card` utility) and swap all three (incl. `Card.tsx`) onto it.
+
+- **Page max-width class drift (minor, flagged during 09 imprint).** List/full pages cap at 1280px but via two different classes: `Navbar`/`Footer` use `max-w-[1280px]` (literal), feature 09's `/find-jobs` shell uses `max-w-7xl` (= 80rem = 1280px, the linter-canonical form, also what `Modal size="2xl"` uses). Same width, different syntax. (`/profile` intentionally uses the narrower `max-w-3xl` for a single-column form — not drift.) `ui-rules.md` still says "Page max-width: 1440px" though nothing uses 1440. When the navbar/footer are next touched, standardize on `max-w-7xl` and reconcile the ui-rules number to 1280.

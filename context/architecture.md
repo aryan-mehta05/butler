@@ -94,8 +94,9 @@
 │   │   └── CompletionIndicator.tsx
 │   ├── find-jobs/
 │   │   ├── SearchControls.tsx
-│   │   ├── JobsTable.tsx
 │   │   ├── JobFilters.tsx
+│   │   ├── JobsTable.tsx
+│   │   ├── MatchScoreBar.tsx              → reusable match-score bar + % (09; reused by job-details 12)
 │   │   └── JobsPagination.tsx
 │   └── job-details/
 │       ├── JobInfo.tsx

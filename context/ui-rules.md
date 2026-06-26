@@ -191,11 +191,11 @@ border-radius: 9999px
 background track: #E7EAF3
 ```
 
-Fill color by score:
+Fill color by score (tiered to the `find-jobs.png` mockup — use `matchScoreColor(score)` in `lib/utils.ts`, never hardcode):
 
-- 80-100%: `#10B981` (green)
-- 60-79%: `#61A8FF` (blue)
-- Below 60%: `#FF8904` (orange)
+- 90-100%: `bg-success` (#10B981, green)
+- 80-89%: `bg-info` (#61A8FF, blue)
+- Below 80%: `bg-warning` (#FF8904, orange)
 
 ---
 
