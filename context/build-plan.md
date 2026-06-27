@@ -246,9 +246,11 @@ Agent calls Adzuna API to find jobs matching user's search criteria, scores them
 
 ---
 
-### 11 Filter + Sort + Pagination
+### 11 Filter + Sort + Pagination ✅ Built (2026-06-26)
 
 Wire filter tabs, sort dropdown, text search, and pagination to real InsForge DB data.
+
+> **As built (11c — final model):** the live board is **ephemeral Adzuna discovery**, not a DB query. The Adzuna call carries **ONLY the job title(s) + location** (+ fixed `category=it-jobs`); it returns a **~150-job pool** (`searchJobsPool`, ≈3 calls across the user's roles) and **every filter, sort, and pagination is applied client-side over that pool** — nothing else hits the API URL. Filters: text (company/role), Experience Level (best-effort title-keyword — Adzuna has no seniority filter), Match tier (Strong ≥`MATCH_THRESHOLD`/Weak), Date Posted, Minimum Salary, Employment Type (best-effort on `contract_type`), Exclude Keywords, Remote only, + a client Sort (relevance/date/salary). **Initial load fetches jobs for all the user's roles** (`currentTitle` ∪ `jobTitlesSeeking`) and auto-seeds salary/remote/location from the profile (experience + employment type are NOT auto-applied). **Plus select-&-bulk-match** (checkbox column + "Match N selected" reusing `POST /api/agent/match`, ≤20). Distance + Title-only filters were dropped (can't be client-side). The build-plan's original "query `jobs` by match_score/found_at" model applies to a future **Matched/Saved view** (`loadJobs`), not the live discovery board. See `progress-tracker.md` feature 11/11c + `ui-registry.md`.
 
 **Logic:**
 

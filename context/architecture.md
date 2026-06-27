@@ -52,11 +52,14 @@
 │   │       └── [id]/
 │   │           └── page.tsx               → Individual job details page
 │   └── api/
+│       ├── jobs/
+│       │   └── search/route.ts            → Ephemeral Adzuna discovery — title+location pool (10b/11c); NO user filters
 │       ├── agent/
-│       │   ├── find/route.ts              → Trigger Adzuna job discovery
-│       │   └── research/route.ts          → Trigger company research agent
+│       │   ├── match/route.ts             → Opt-in GPT-4o scoring + persist-on-action (10b); replaced the old find/route.ts
+│       │   └── research/route.ts          → Trigger company research agent (feature 13, not built yet)
 │       ├── resume/
 │       │   ├── generate/route.ts          → Generate base resume PDF from profile
+│       │   ├── draft/route.ts             → GPT-4o resume draft (ResumeContent) for the generate modal (08)
 │       │   └── extract/route.ts           → Extract profile data from uploaded resume PDF
 ├── agent/
 │   ├── adzuna.ts                          → Adzuna API job discovery + GPT-4o scoring
@@ -148,23 +151,30 @@ InsForge DB write
 Revalidate or redirect
 ```
 
-### Job discovery + matching (decoupled, feature 10b)
+### Job discovery + matching (decoupled, feature 10b; filter model 11c/11d)
 
 The Find Jobs page is a job board: **discovery is ephemeral + cheap, matching is opt-in + the GPT
-cost surface.** They are two routes (the old single `app/api/agent/find` was removed).
+cost surface.** They are two routes (the old single `app/api/agent/find` was removed → `app/api/jobs/search`
++ `app/api/agent/match`).
 
 ```
 DISCOVERY (cheap, no GPT, no DB writes — a real job board)
-User searches / filters / pages
+User opens /find-jobs (auto) or clicks Find Jobs / picks an Experience Level
         ↓
-POST /api/jobs/search   (Bearer auth; lib/adzuna.searchJobs)
+POST /api/jobs/search  { titles[], location }   (Bearer auth; lib/adzuna.searchJobsPool)
         ↓
-Adzuna returns a page of 20 results + total count   →   displayed (ephemeral)
+Adzuna URL carries ONLY: what(title) + where(location) + category=it-jobs
+   + platform baselines max_days_old=14 & sort_by=date  (NO user filters in the URL — 11c/11d)
+        ↓
+~150-job POOL (≈3 calls across the user's roles, deduped) → returned whole (ephemeral)
+        ↓
+ALL filtering / sorting / pagination happen CLIENT-SIDE over the pool in FindJobsView
+   (Experience Level is the exception — it RE-QUERIES Adzuna via expandTitles, 11d)
 
-MATCHING (opt-in: toggle, or future select-&-match — the only GPT/DB-write path)
-User enables "Match to my resume" (or selects jobs)
+MATCHING (opt-in: toggle, or select-&-match — the only GPT/DB-write path)
+User enables "Match to my resume" (or selects rows) — scores the VISIBLE page (≤20)
         ↓
-POST /api/agent/match   (Bearer auth, rate-limited; lib/job-matcher.scoreJobs)
+POST /api/agent/match   (Bearer auth, rate-limited; lib/job-matcher.scoreJobs, max_tokens 4000)
         ↓
 One batched GPT-4o score of the chosen jobs (≤20) against the whole profile
         ↓
@@ -175,7 +185,9 @@ agent_runs + agent_logs written; job_found fired; scores returned → merged int
 
 Persist-on-action keeps the `jobs` table = jobs the user acted on (not every search impression) and
 feeds features 12 (details) / 13 (research), which read a persisted job. The hourly per-user rate
-limit lives on `/api/agent/match` (the GPT cost), not on discovery.
+limit lives on `/api/agent/match` (the GPT cost), not on discovery. **The Adzuna call never carries a
+user filter** (only the title/location + freshness baselines); filtering is purely client-side over the
+pool. See `progress-tracker.md` 11c/11d + `library-docs.md` → Adzuna.
 
 ### Company Research (API Routes)
 

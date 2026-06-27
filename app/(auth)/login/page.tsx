@@ -63,6 +63,11 @@ function LoginCard(): JSX.Element {
       ? "Sign-in didn't complete. Please try again."
       : null);
 
+  const notice =
+    searchParams.get("reason") === "session-expired"
+      ? "Your session timed out for security. Please sign in again to continue."
+      : null;
+
   return (
     <div className="grid w-full max-w-5xl overflow-hidden rounded-2xl border border-border bg-surface shadow-[0px_1px_3px_rgba(0,0,0,0.1),0px_1px_2px_-1px_rgba(0,0,0,0.1)] md:grid-cols-2">
       <section className="relative flex flex-col justify-between gap-12 bg-[radial-gradient(60%_55%_at_15%_15%,var(--color-accent-light),transparent),radial-gradient(55%_50%_at_85%_70%,var(--color-info-light),transparent)] p-10 md:border-r md:border-border md:p-12">
@@ -94,6 +99,15 @@ function LoginCard(): JSX.Element {
         <p className="mt-1 text-sm text-text-secondary">
           Choose your preferred provider to continue.
         </p>
+
+        {notice ? (
+          <p
+            role="status"
+            className="mt-4 rounded-lg border border-info-light bg-info-lightest px-3 py-2 text-center text-xs text-info-foreground"
+          >
+            {notice}
+          </p>
+        ) : null}
 
         <div className="mt-8 flex flex-col gap-3">
           <Button

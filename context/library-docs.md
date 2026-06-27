@@ -214,53 +214,62 @@ setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000); // keep alive for the 
 
 **Check first:** Check AGENTS.md for an installed Adzuna skill. If none exists — use this file and the official Adzuna API docs.
 
-### Job Search (feature 10b — filters, pagination, ephemeral)
+### Job Search (feature 11c — title+location only, client-side filtering over a pool)
 
-> **Reality (10b):** discovery is **ephemeral + decoupled from scoring**. `lib/adzuna.searchJobs` takes
-> a **`SearchFilters` object** (not positional args), paginates via the **page number in the URL path**
-> (`/search/{page}`), returns **`{ jobs: DiscoveredJob[], count }`** (Adzuna's total `count` drives
-> pagination), and is called only by the **discovery route `POST /api/jobs/search`** (no GPT, no DB
-> writes). `lib/adzuna.toDiscoveredJob` maps a raw `AdzunaJob` → the flat `DiscoveredJob` the client +
-> match route use (so matching can persist without re-fetching Adzuna).
+> **Reality (11c — supersedes 10b/11):** the Adzuna URL carries **ONLY the job title + location** (+ the
+> fixed `category=it-jobs` product scope). **No filter or sort goes in the URL.** Discovery fetches a
+> **~150-job pool** (`searchJobsPool`, ≈3 calls across the user's roles), and **every user-facing filter,
+> sort, and pagination is applied CLIENT-SIDE** over that pool in `FindJobsView` — nothing re-queries
+> Adzuna except changing the title/location. `searchJobs` is the single-page fetch; `searchJobsPool`
+> builds the multi-title pool. `toDiscoveredJob` maps a raw `AdzunaJob` → the flat `DiscoveredJob`.
 
 ```typescript
 // lib/adzuna.ts (server-only)
 export type SearchFilters = {
   jobTitle: string; location: string; country?: AdzunaCountry;
   page?: number;            // default 1 → /search/{page}
-  resultsPerPage?: number;  // default 20
-  maxDaysOld?: number;      // Adzuna max_days_old — "posted within N days"
-  sortBy?: "relevance" | "date" | "salary";  // Adzuna sort_by
-  // PROVISIONED for feature 11's full suite (one-line adds): salaryMin, distance,
-  // full_time, part_time, contract, permanent.
+  resultsPerPage?: number;  // default 50
 };
 
-export async function searchJobs(
-  f: SearchFilters,
-): Promise<{ jobs: DiscoveredJob[]; count: number }> {
+export async function searchJobs(f: SearchFilters): Promise<{ jobs: DiscoveredJob[]; count: number }> {
   const params = new URLSearchParams({
     app_id: process.env.ADZUNA_APP_ID!, app_key: process.env.ADZUNA_APP_KEY!,
-    what: f.jobTitle, category: "it-jobs", // always
-    results_per_page: String(f.resultsPerPage ?? 20),
+    what: f.jobTitle, category: "it-jobs", // always (product scope, NOT a user filter)
+    results_per_page: String(f.resultsPerPage ?? 50),
     "content-type": "application/json",
   });
-  if (f.location.trim()) params.set("where", f.location.trim());   // omit when empty
-  if (f.maxDaysOld) params.set("max_days_old", String(f.maxDaysOld));
-  if (f.sortBy) params.set("sort_by", f.sortBy);
+  if (f.location.trim()) params.set("where", f.location.trim());   // omit when empty — NO other params
   const res = await fetch(
     `https://api.adzuna.com/v1/api/jobs/${f.country ?? "us"}/search/${Math.max(1, f.page ?? 1)}?${params}`,
   );
   if (!res.ok) throw new Error(`Adzuna API error: ${res.status}`);
-  const data = await res.json();                       // { results, count }
+  const data = await res.json();
   return { jobs: (data.results ?? []).map(toDiscoveredJob), count: data.count ?? 0 };
 }
+
+// Build the ~150-job client pool across the user's roles (≈3-call budget).
+export async function searchJobsPool(
+  titles: string[], location: string, country: AdzunaCountry,
+): Promise<{ jobs: DiscoveredJob[]; count: number }> { /* cap 3 titles, pagesPerTitle = floor(3/n),
+  fetch each page, merge + dedupe by adzunaId, trim to 150; count = pool size */ }
 ```
 
-**Server-side filters (re-query Adzuna):** `what`, `where` + `distance`, `max_days_old` (date posted),
-`salary_min`/`salary_max`, `full_time`/`part_time`/`contract`/`permanent` (job type), `sort_by`
-(`relevance`/`date`/`salary`). **Client-side refinements** (text filter, match tier) filter the current
-page in `FindJobsView` — they never re-query. Response includes `count` = total matching results →
-"Showing X–Y of N" + page controls.
+**No user-facing filters in the URL.** The Adzuna call carries `what` (title) + `where` (location,
+omitted when empty) + `category=it-jobs`, plus two **platform freshness baselines** (NOT user filters):
+**`max_days_old=14`** and **`sort_by=date`** — the platform is about the latest openings, and Adzuna's
+default relevance sort buries hours-old postings (verified: relevance newest ≈20h+, `sort_by=date` ≈4h).
+**All user-facing filtering/sorting/pagination is client-side** in `FindJobsView`
+(`filterAndSort(pool, scores, filters, primaryTitle)`): text, employment (`contract_type`, best-effort),
+min-salary (parsed, keeps unpriced), date posted (`createdAt`), remote, exclude keywords, match tier, and
+sort — **Newest** (default, by `created`), **Most relevant** (client title-match heuristic), **Highest
+salary**. `count` = pool size (client paginates, `PER_PAGE=20`).
+
+**Experience Level shapes the QUERY, not a client filter (11d).** Adzuna's search `description` is a
+**500-char intro snippet with no YoE** (probe: 0/15), and there's no seniority filter — so a title-keyword
+filter was unreliable (entry/junior never showed). Selecting an Experience Level **re-queries** Adzuna via
+`expandTitles(baseTitles, level)` (junior→"junior/entry level/graduate {title}", senior→"senior/staff/lead
+{title}", etc.); "any" = the base multi-role titles. True YoE-based gating is deferred to the **job-details
+page** (Phase 12/13), where the full posting is fetched. Distance + title-only filters were removed.
 
 ### Response Shape
 

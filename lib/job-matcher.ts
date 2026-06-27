@@ -32,9 +32,9 @@ export type ScoredJob = {
   missingSkills: string[];
 };
 
-const MAX_REASON_LENGTH = 600;
+const MAX_REASON_LENGTH = 300;
 const MAX_SKILL_LENGTH = 80;
-const MAX_SKILLS = 12;
+const MAX_SKILLS = 6;
 
 function clampScore(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -102,8 +102,8 @@ Return ONLY a JSON object with exactly this shape:
 Rules:
 - Return one result object per job, each keyed by its exact [index:N] value. Do not skip any job.
 - matchScore reflects genuine fit (skills, seniority, domain) — be discerning, not generous.
-- Keep matchReason to one or two sentences. Skills lists are short (the most relevant only).
-- Return valid JSON only.
+- Keep matchReason to ONE short sentence (max 25 words). matchedSkills and missingSkills are at most 5 items each (the most relevant only).
+- Return valid JSON only. Keep the whole response compact.
 
 CANDIDATE PROFILE:
 ${serialized}
@@ -114,7 +114,10 @@ ${jobsBlock}`;
 
 // Score all jobs in one call. Returns a ScoredJob[] aligned 1:1 with `jobs`
 // (same order); any job the model omits or returns malformed gets EMPTY_SCORE.
-// Throws on an outright model/parse failure so the route marks the run failed.
+// Resilient by design: an empty or unparseable model response degrades to all-
+// EMPTY_SCORE (logged) rather than throwing — a truncated/garbled completion must
+// never 502 the match route. max_tokens is sized to comfortably fit a full page
+// of ~20 scored jobs (the earlier 1500 truncated the JSON → JSON.parse threw).
 export async function scoreJobs(
   jobs: ScorableJob[],
   profile: ProfileFormState,
@@ -128,7 +131,7 @@ export async function scoreJobs(
     response_format: { type: "json_object" },
     // 0.3 for scoring — deterministic (library-docs).
     temperature: 0.3,
-    max_tokens: 1500,
+    max_tokens: 4000,
     messages: [
       {
         role: "system",
@@ -141,11 +144,19 @@ export async function scoreJobs(
 
   const content = response.choices[0]?.message?.content;
   if (!content) {
-    throw new Error("Empty scoring response from model");
+    console.error("[lib/job-matcher] empty scoring response from model");
+    return jobs.map(() => EMPTY_SCORE);
   }
 
-  const parsed = JSON.parse(content) as { results?: unknown };
-  const results = Array.isArray(parsed.results) ? parsed.results : [];
+  let results: unknown[] = [];
+  try {
+    const parsed = JSON.parse(content) as { results?: unknown };
+    results = Array.isArray(parsed.results) ? parsed.results : [];
+  } catch (err: unknown) {
+    // Truncated/garbled JSON must never crash the route — degrade to no scores.
+    console.error("[lib/job-matcher] could not parse scoring response", err);
+    return jobs.map(() => EMPTY_SCORE);
+  }
 
   // Key the model's results back to job indices; default any gap to EMPTY_SCORE.
   const byIndex = new Map<number, ScoredJob>();

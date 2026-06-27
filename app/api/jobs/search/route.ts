@@ -1,24 +1,21 @@
 import { bearerFromRequest, verifyUser } from "@/lib/insforge-server";
-import {
-  detectCountry,
-  searchJobs,
-  type AdzunaSort,
-} from "@/lib/adzuna";
+import { detectCountry, searchJobsPool } from "@/lib/adzuna";
 
 export const runtime = "nodejs";
 
-// ── POST /api/jobs/search — ephemeral job discovery (feature 10b) ─────────────
-// The job board's read path. AUTHENTICATED but cheap: it calls Adzuna and returns
-// a page of results + the total count. NO GPT, NO DB writes — results are
-// ephemeral (persistence happens on-action in /api/agent/match). Auth-gated so
-// it's not an anonymous surface; bounded by input caps + Adzuna's own quota.
-// (GPT cost — the real $ surface — is rate-limited on the match route instead.)
+// ── POST /api/jobs/search — ephemeral job discovery (feature 10b / 11c) ───────
+// The job board's read path. AUTHENTICATED but cheap: it fetches a POOL of jobs
+// from Adzuna using ONLY the job title(s) + location, and returns it. NO GPT, NO
+// DB writes — results are ephemeral (persistence happens on-action in
+// /api/agent/match). Auth-gated so it's not an anonymous surface; bounded by the
+// pool's call budget + Adzuna's own quota. (GPT cost — the real $ surface — is
+// rate-limited on the match route instead.)
+//
+// FILTER MODEL (11c): the Adzuna URL carries only title + location. Every
+// user-facing filter/sort is applied CLIENT-SIDE over the returned pool.
 
 const MAX_BODY_BYTES = 16 * 1024;
-const PER_PAGE = 20;
-const MAX_PAGE = 50; // Adzuna practical paging ceiling for this UI
-
-const SORTS = new Set<AdzunaSort>(["relevance", "date", "salary"]);
+const MAX_TITLES = 3;
 
 function bad(error: string, status: number): Response {
   return Response.json({ data: null, error }, { status });
@@ -41,51 +38,38 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (!body || typeof body !== "object") return bad("Invalid request.", 400);
-  const {
-    jobTitle,
-    location,
-    page,
-    maxDaysOld,
-    sortBy,
-  } = body as {
+  const { titles, jobTitle, location } = body as {
+    titles?: unknown;
     jobTitle?: unknown;
     location?: unknown;
-    page?: unknown;
-    maxDaysOld?: unknown;
-    sortBy?: unknown;
   };
 
-  if (typeof jobTitle !== "string" || !jobTitle.trim()) {
+  // Accept either a `titles` array (multi-role initial load) or a single
+  // `jobTitle` string (manual search). Normalize to a trimmed, capped list.
+  const rawTitles: unknown[] = Array.isArray(titles)
+    ? titles
+    : typeof jobTitle === "string"
+      ? [jobTitle]
+      : [];
+  const cleanTitles = rawTitles
+    .filter((t): t is string => typeof t === "string")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, MAX_TITLES);
+
+  if (cleanTitles.length === 0) {
     return bad("Enter a job title to search for.", 400);
   }
   const loc = typeof location === "string" ? location : "";
-  const safePage =
-    typeof page === "number" && Number.isFinite(page)
-      ? Math.min(MAX_PAGE, Math.max(1, Math.floor(page)))
-      : 1;
-  const days =
-    typeof maxDaysOld === "number" && maxDaysOld > 0
-      ? Math.floor(maxDaysOld)
-      : undefined;
-  const sort = SORTS.has(sortBy as AdzunaSort)
-    ? (sortBy as AdzunaSort)
-    : undefined;
 
   try {
-    const { jobs, count } = await searchJobs({
-      jobTitle: jobTitle.trim(),
-      location: loc,
-      country: detectCountry(loc),
-      page: safePage,
-      resultsPerPage: PER_PAGE,
-      maxDaysOld: days,
-      sortBy: sort,
-    });
-
-    return Response.json(
-      { data: { jobs, count, page: safePage, perPage: PER_PAGE }, error: null },
-      { status: 200 },
+    const { jobs, count } = await searchJobsPool(
+      cleanTitles,
+      loc,
+      detectCountry(loc),
     );
+
+    return Response.json({ data: { jobs, count }, error: null }, { status: 200 });
   } catch (err: unknown) {
     console.error("[api/jobs/search]", err);
     return bad("Could not fetch jobs right now. Please try again.", 502);

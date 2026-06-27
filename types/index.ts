@@ -190,7 +190,13 @@ export type JobSource = "search" | "url";
 // ephemeral rows (stable React key) or the DB id once persisted. `matchScore` is
 // null until the job is matched against the profile (Match Score column shows
 // "—"). `postedAt` is the relative DATE POSTED label (from Adzuna `created` /
-// jobs.posted_at). `foundAt` is kept for the future Matched/Saved view.
+// jobs.posted_at) — the only date the table shows.
+//
+// `foundAt` (jobs.found_at — when the user first matched a job) is RETAINED in
+// the DB + type for a possible future "Date Found" filter/column on a Matched/
+// Saved view (decided 2026-06-26 to keep both dates). It is NOT displayed on the
+// live board. If nothing uses it by the end of the build, drop it (column + this
+// field) — see progress-tracker.md feature 11.
 export type Job = {
   id: string;
   company: string;

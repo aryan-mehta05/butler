@@ -9,7 +9,9 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
+import { useRouter } from "next/navigation";
 import { insforge } from "@/lib/insforge-client";
+import { SessionExpiredModal } from "@/components/auth/SessionExpiredModal";
 import posthog from "posthog-js";
 
 type GetCurrentUserResult = Awaited<
@@ -22,6 +24,9 @@ type AuthContextValue = {
   status: AuthStatus;
   user: AuthUser;
   signOut: () => Promise<void>;
+  // Called by authenticated data calls when the session has expired mid-use
+  // (no live token / a 401) → surfaces the re-auth modal.
+  markSessionExpired: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -31,8 +36,10 @@ export function AuthProvider({
 }: {
   children: ReactNode;
 }): JSX.Element {
+  const router = useRouter();
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<AuthUser>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -76,9 +83,22 @@ export function AuthProvider({
     }
   }, []);
 
+  const markSessionExpired = useCallback((): void => {
+    setSessionExpired(true);
+  }, []);
+
+  // Re-auth: navigate to login FIRST (so the protected AuthGuard doesn't steal
+  // the redirect and drop the reason), then clear the session in the background.
+  const handleReauth = useCallback((): void => {
+    setSessionExpired(false);
+    router.replace("/login?reason=session-expired");
+    void signOut();
+  }, [router, signOut]);
+
   return (
-    <AuthContext.Provider value={{ status, user, signOut }}>
+    <AuthContext.Provider value={{ status, user, signOut, markSessionExpired }}>
       {children}
+      <SessionExpiredModal open={sessionExpired} onReauth={handleReauth} />
     </AuthContext.Provider>
   );
 }

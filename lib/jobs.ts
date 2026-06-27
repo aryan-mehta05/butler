@@ -1,6 +1,6 @@
 import { getSessionToken, insforge } from "@/lib/insforge-client";
 import { relativeTime } from "@/lib/format-dates";
-import type { AdzunaSort, DiscoveredJob } from "@/lib/adzuna";
+import type { DiscoveredJob } from "@/lib/adzuna";
 import type { Job, JobSource } from "@/types";
 
 // ── Find Jobs data access (feature 10b, client) ──────────────────────────────
@@ -13,15 +13,13 @@ import type { Job, JobSource } from "@/types";
 
 export type { DiscoveredJob };
 
-// Client-side search filters mirror lib/adzuna's server-side SearchFilters minus
-// secrets. Server-side filters (re-query Adzuna) — client refinements (text /
-// match tier / match sort) live in the view, not here.
+// The only inputs that hit Adzuna (11c): the job title(s) + location. Everything
+// else (sort + all filters) is applied client-side over the returned pool in the
+// view. `titles` is the user's roles for the initial multi-role load, or a single
+// typed title for a manual search.
 export type JobFilters = {
-  jobTitle: string;
+  titles: string[];
   location: string;
-  page?: number;
-  maxDaysOld?: number;
-  sortBy?: AdzunaSort;
 };
 
 // Map a discovered (ephemeral) Adzuna job to a display Job. Not matched yet, so
@@ -70,19 +68,19 @@ export function toDisplayJob(row: JobRow): Job {
 
 export type SearchResult = {
   jobs: Job[];
-  discovered: DiscoveredJob[]; // raw results (needed to match later)
-  count: number; // Adzuna total — for pagination
-  page: number;
-  perPage: number;
+  discovered: DiscoveredJob[]; // the raw pool (needed to filter + match client-side)
+  count: number; // pool size (the client filters + paginates this in memory)
   error: string | null;
+  // True when the request failed because the session is gone (no live token, or
+  // the route returned 401) — the view triggers the re-auth flow instead of an
+  // inline error.
+  expired: boolean;
 };
 
-const EMPTY_SEARCH: Omit<SearchResult, "error"> = {
+const EMPTY_SEARCH: Omit<SearchResult, "error" | "expired"> = {
   jobs: [],
   discovered: [],
   count: 0,
-  page: 1,
-  perPage: 20,
 };
 
 // Authenticated, ephemeral discovery. Sends the bearer token; the route rejects
@@ -90,7 +88,11 @@ const EMPTY_SEARCH: Omit<SearchResult, "error"> = {
 export async function searchJobs(filters: JobFilters): Promise<SearchResult> {
   const token = await getSessionToken();
   if (!token) {
-    return { ...EMPTY_SEARCH, error: "Please sign in again to search for jobs." };
+    return {
+      ...EMPTY_SEARCH,
+      error: "Your session has expired. Please sign in again.",
+      expired: true,
+    };
   }
 
   try {
@@ -104,14 +106,23 @@ export async function searchJobs(filters: JobFilters): Promise<SearchResult> {
     });
 
     const json = (await response.json().catch(() => null)) as {
-      data?: { jobs?: DiscoveredJob[]; count?: number; page?: number; perPage?: number };
+      data?: { jobs?: DiscoveredJob[]; count?: number };
       error?: string;
     } | null;
+
+    if (response.status === 401) {
+      return {
+        ...EMPTY_SEARCH,
+        error: json?.error ?? "Your session has expired. Please sign in again.",
+        expired: true,
+      };
+    }
 
     if (!response.ok || !json?.data) {
       return {
         ...EMPTY_SEARCH,
         error: json?.error ?? "Could not complete the search. Please try again.",
+        expired: false,
       };
     }
 
@@ -120,15 +131,15 @@ export async function searchJobs(filters: JobFilters): Promise<SearchResult> {
       jobs: discovered.map(discoveredToDisplay),
       discovered,
       count: json.data.count ?? discovered.length,
-      page: json.data.page ?? filters.page ?? 1,
-      perPage: json.data.perPage ?? 20,
       error: null,
+      expired: false,
     };
   } catch (err: unknown) {
     console.error("[lib/jobs/search]", err);
     return {
       ...EMPTY_SEARCH,
       error: "Could not complete the search. Please try again.",
+      expired: false,
     };
   }
 }
@@ -142,6 +153,7 @@ export type MatchResult = {
   // matchScore by adzuna_id, to merge into the displayed board.
   scores: Record<string, number>;
   error: string | null;
+  expired: boolean;
 };
 
 // Authenticated opt-in matching. Sends the discovered jobs (≤20) + profile; the
@@ -152,11 +164,15 @@ export async function matchJobs(
   profile: unknown,
   context: { jobTitle: string; location: string },
 ): Promise<MatchResult> {
-  if (discovered.length === 0) return { scores: {}, error: null };
+  if (discovered.length === 0) return { scores: {}, error: null, expired: false };
 
   const token = await getSessionToken();
   if (!token) {
-    return { scores: {}, error: "Please sign in again to match jobs." };
+    return {
+      scores: {},
+      error: "Your session has expired. Please sign in again.",
+      expired: true,
+    };
   }
 
   try {
@@ -174,10 +190,19 @@ export async function matchJobs(
       error?: string;
     } | null;
 
+    if (response.status === 401) {
+      return {
+        scores: {},
+        error: json?.error ?? "Your session has expired. Please sign in again.",
+        expired: true,
+      };
+    }
+
     if (!response.ok || !json?.data) {
       return {
         scores: {},
         error: json?.error ?? "Could not match these jobs. Please try again.",
+        expired: false,
       };
     }
 
@@ -187,10 +212,14 @@ export async function matchJobs(
         scores[row.adzuna_id] = row.match_score;
       }
     }
-    return { scores, error: null };
+    return { scores, error: null, expired: false };
   } catch (err: unknown) {
     console.error("[lib/jobs/match]", err);
-    return { scores: {}, error: "Could not match these jobs. Please try again." };
+    return {
+      scores: {},
+      error: "Could not match these jobs. Please try again.",
+      expired: false,
+    };
   }
 }
 

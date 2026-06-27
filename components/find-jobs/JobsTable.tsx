@@ -8,6 +8,14 @@ type Props = {
   jobs: Job[];
   // Shown in place of rows when there are no jobs (initial load / empty result).
   emptyMessage?: string;
+  // Row selection for bulk match (feature 11). When `selectable`, a leading
+  // checkbox column is rendered; the view owns the selected set + handlers.
+  selectable?: boolean;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string) => void;
+  allSelected?: boolean;
+  onToggleSelectAll?: () => void;
+  selectionDisabled?: boolean;
 };
 
 const SOURCE_STYLES: Record<JobSource, { label: string; className: string }> = {
@@ -22,11 +30,30 @@ const thClass = `${labelClass} whitespace-nowrap px-6 py-3 text-left`;
 export function JobsTable({
   jobs,
   emptyMessage = "No jobs yet. Search above to discover roles matched to your profile.",
+  selectable = false,
+  selectedIds,
+  onToggleSelect,
+  allSelected = false,
+  onToggleSelectAll,
+  selectionDisabled = false,
 }: Props): JSX.Element {
+  const colSpan = selectable ? 7 : 6;
   return (
     <table className="w-full border-collapse text-left">
       <thead>
         <tr className="border-b border-border bg-surface-secondary">
+          {selectable ? (
+            <th className={`${thClass} w-px`}>
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={() => onToggleSelectAll?.()}
+                disabled={selectionDisabled || jobs.length === 0}
+                aria-label="Select all jobs on this page"
+                className="h-4 w-4 accent-accent align-middle"
+              />
+            </th>
+          ) : null}
           <th className={thClass}>Company</th>
           <th className={thClass}>Role</th>
           <th className={thClass}>Match Score</th>
@@ -39,7 +66,7 @@ export function JobsTable({
         {jobs.length === 0 ? (
           <tr>
             <td
-              colSpan={6}
+              colSpan={colSpan}
               className="px-6 py-12 text-center text-sm text-text-muted"
             >
               {emptyMessage}
@@ -48,11 +75,24 @@ export function JobsTable({
         ) : null}
         {jobs.map((job) => {
           const source = SOURCE_STYLES[job.source];
+          const checked = selectedIds?.has(job.id) ?? false;
           return (
             <tr
               key={job.id}
               className="border-b border-border transition-colors last:border-b-0 hover:bg-surface-secondary"
             >
+              {selectable ? (
+                <td className="px-6 py-4">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => onToggleSelect?.(job.id)}
+                    disabled={selectionDisabled}
+                    aria-label={`Select ${job.title} at ${job.company}`}
+                    className="h-4 w-4 accent-accent align-middle"
+                  />
+                </td>
+              ) : null}
               <td className="px-6 py-4">
                 <div className="flex items-center gap-3">
                   <span className="flex h-8 w-8 items-center justify-center rounded-md bg-surface-secondary">
